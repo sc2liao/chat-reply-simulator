@@ -12,8 +12,10 @@ Developers and other agents: start with `AGENTS.md`. Setting up another PC: `doc
 2. Double-click `setup.bat` (or run it in a terminal). It checks this PC (RAM, GPU, disk), picks the chat model that fits, and
    offers to install what is missing: a private Python environment (`.venv`), Ollama and the models. It asks before every change;
    `setup.bat --check` only reports. Run it again at any time: it only does what is still missing.
-3. In LINE for PC, open the chat, use the chat menu (top right) and choose **Save chat**. If the history is long, scroll up first so the old
-   messages are loaded, because only loaded messages are saved. Keep the `.txt` file **outside this folder** (it is private).
+3. Export the chat as a `.txt` file, from the phone or the PC. **Phone** (LINE in Traditional Chinese; usually the whole history): open the chat,
+   its menu (top right), **設定**, **傳送聊天記錄**, save the file and copy it to the PC with a cable or USB drive. **PC** (LINE in English): open the
+   chat, the chat menu (top right), **Save chat**; scroll up first, because only loaded messages are saved. Keep the `.txt` file **outside this
+   folder** (it is private). Details: `docs/LINE_PHONE_FORMAT.md`, `docs/LINE_PC_FORMAT.md`.
 4. Double-click `chatsim-gui.bat`. The chatsim window opens. Click **Import chat…**, choose the `.txt` file, choose which name is you, and click
    **Import**. The window then builds the example index (it offers to download the example search model first if it is missing). Choose the person
    on the left and type. For a desktop icon, make a shortcut to `chatsim-gui.bat` (in the shortcut's properties, "Run: Minimized" hides the short
@@ -28,13 +30,14 @@ chatsim.bat index PERSON
 chatsim.bat gui
 ```
 
-`sniff` shows which names the file contains, so you know what to pass to `--me`. `import` saves the other person under an id made from their name
+`sniff` shows which names the file contains, so you know what to pass to `--me` (for a phone export it also says which name is probably you). `import` saves the other person under an id made from their name
 (`chatsim.bat persons` lists them). `index` makes the example search understand meaning, not only shared words; run it again after each import.
 `gui` opens the window (`ui` opens a chat page in your browser instead).
 
 On Linux use `./setup.sh` and `python3 run_chatsim.py ...` instead of `chatsim.bat ...` (the window needs `sudo apt install python3-tk` on Debian/Ubuntu).
 
-Importing a newer or overlapping export of the same chat later adds only the new messages.
+Importing a newer or overlapping export of the same chat later adds only the new messages. A person comes from one kind of export: a phone export
+cannot be added to a person saved from a PC export (or the other way round); `import` explains what to do (decision D36).
 If a name contains a space, `sniff` warns and `import` stops: add `--names "Name One,Name Two"` with both full names.
 `import` says whether it creates a new person or adds to a saved one. If the file looks like a different chat with someone of the same name
 (it shares the saved period but almost none of the saved messages), it stops: use `--person NEW_ID` for another person, or `--merge` if it is the same chat.

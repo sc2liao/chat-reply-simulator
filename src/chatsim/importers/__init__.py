@@ -5,9 +5,11 @@ from typing import Dict
 
 from .base import Importer, ImporterError, ParseResult
 from .line_pc import LinePcImporter
+from .line_phone import LinePhoneImporter
 
 IMPORTERS: Dict[str, Importer] = {
     LinePcImporter.name: LinePcImporter(),
+    LinePhoneImporter.name: LinePhoneImporter(),
 }
 
 DETECT_THRESHOLD = 0.5
@@ -24,7 +26,7 @@ def detect(text: str) -> Importer:
         raise ImporterError(
             "Unrecognised chat export format. Supported: "
             + ", ".join(sorted(IMPORTERS))
-            + ". See docs/ROADMAP.md (P8) for adding formats such as LINE mobile."
+            + ". See docs/ROADMAP.md (P8) for adding formats."
         )
     return best
 

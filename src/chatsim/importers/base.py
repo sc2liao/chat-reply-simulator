@@ -35,6 +35,9 @@ class ParseResult:
     # stored at the start of every message.
     uncertain_names: List[str] = field(default_factory=list)
     events: Dict[str, int] = field(default_factory=dict)
+    # The other person (or the group) as the file's header names it, when the format has a header
+    # (LINE phone: "[LINE] 與<name>的聊天記錄"). Used only to suggest which participant is "me".
+    partner: Optional[str] = None
 
 
 class Importer(Protocol):

@@ -43,7 +43,7 @@ ERROR_COLOR = "#B42318"
 FONT_FAMILIES = ("Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC",
                  "Source Han Sans TC", "PingFang TC", "Segoe UI")
 SEARCH_TEXT = {"ready": "by meaning", "rebuild": "rebuild", "": "by words"}
-FORMAT_NAMES = {"line_pc": "LINE (PC)"}
+FORMAT_NAMES = {"line_pc": "LINE (PC)", "line_phone": "LINE (phone)"}
 
 # Tk objects must be freed by the main thread. A background thread that finishes after the window closed could
 # otherwise drop the last reference to the window and Python would stop with "Tcl_AsyncDelete". So the window
@@ -1244,7 +1244,7 @@ class ImportDialog(tk.Toplevel):
             return
         if self.me_var.get() not in self.names:
             known = {p.get("me_name") for p in self.app.core.vault.list_persons()}
-            self.me_var.set(next((n for n in self.names if n in known), ""))
+            self.me_var.set(next((n for n in self.names if n in known), s.suggested_me or ""))
         for n in self.names:
             ttk.Radiobutton(self.me_frame, text=n, value=n, variable=self.me_var,
                             command=self._me_changed).pack(side="left", padx=(0, self.app.px(14)))

@@ -147,7 +147,7 @@ downloads and removals only after a question; closing frees only chatsim's model
 
 | Task | What |
 |---|---|
-| P8-1 | LINE phone export importer (`importers/line_phone.py`, parser `line_phone-v1`). Moved to a later phase by the owner (2026-12-31); a sample came on 2027-01-01 (Traditional Chinese interface) and the format is in `docs/LINE_PHONE_FORMAT.md`. **Ready to build**: the rules marked *expected* there are built as written and checked with the next sample. |
+| P8-1 | LINE phone export importer (`importers/line_phone.py`, parser `line_phone-v1`). Moved to a later phase by the owner (2026-12-31); a sample came on 2027-01-01 (Traditional Chinese interface) and the format is in `docs/LINE_PHONE_FORMAT.md`. **DONE (2027-01-01)**; the rules marked *expected* there are built as written and are checked with the next sample. |
 | P8-2 | LINE PC export in other interface languages (Chinese): needs a sample. |
 | P8-3 | Telegram JSON (`result.json`) and WhatsApp `.txt` importers. |
 | P8-4 | Group chats: more than two participants; "simulate member X" with the others as context; the `import` command drops its exactly-two check. |
@@ -159,8 +159,8 @@ Details (written 2027-01-01, before any code; adjust them while building):
 **P8-1 LINE phone** (`importers/line_phone.py`)
 * Implements `docs/LINE_PHONE_FORMAT.md`. `sniff`: the `[LINE] ` header with day lines that carry a Chinese weekday, or at least 5 lines of
   time, tab, name, tab next to such day lines. The PC importer already returns 0 for tab-separated files, so the two never compete.
-* `ParseResult` gets an optional `partner` (the name in the header): the window preselects the other participant as "me", and `import`
-  shows which name it suggests (a participant name, as today, never message text).
+* `ParseResult` gets an optional `partner` (the name in the header): `sniff` prints the suggested `--me` (a participant name, as today, never
+  message text), and the window preselects it.
 * Importing a phone export into a person saved from a PC export, or the other way round, stops with a message that explains D36 instead of the
   general parser message.
 * Acceptance: invented samples in `tests/samples.py` for the header, day lines (a date with the wrong weekday inside a message stays text), tabs

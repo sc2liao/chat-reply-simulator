@@ -54,7 +54,7 @@ at the first install on the training PC, after reading each wheel's metadata the
 | huggingface_hub, hf_xet | 2.9.0, 1.8.2 | Apache-2.0 |
 | tokenizers, safetensors | 0.23.3, 0.8.0 | Apache-2.0 |
 | kernels | 0.19.3 | Apache-2.0. It can download compiled code while a program runs; training runs offline (section 6) |
-| tqdm (needed by transformers and huggingface_hub) | 4.70.2 | **MPL-2.0 AND MIT**: a weak copyleft license. Used unchanged and not passed on to anyone, but rule 4 asks the owner before copyleft (Q11) |
+| tqdm (needed by transformers and huggingface_hub) | 4.70.2 | MPL-2.0 AND MIT: a weak copyleft license, free to use; used unchanged and not passed on to anyone. Allowed by the owner (Q11, 2027-01-01) |
 | other dependencies | numpy 2.6.0, sympy 1.14.0, mpmath 1.3.0, networkx 3.7, jinja2 3.1.6, regex 2026.12.32, pyyaml 6.0.5, psutil 7.2.2, fsspec 2026.9.0, filelock 4.7.0, pydantic 2.14.4, ... | permissive: BSD, MIT, Apache-2.0, ISC, PSF-2.0, CNRI-Python, 0BSD, CC0-1.0 |
 | trl | pin at the first install | Apache-2.0 (check the wheel) |
 | bitsandbytes | pin at the first install | MIT (check the wheel) |

@@ -62,6 +62,8 @@ def cmd_sniff(args: argparse.Namespace) -> int:
         return 1
     print(f"detected: {s.format}")
     print("participants: " + ", ".join(f"{n} ({c} messages)" for n, c in s.participants.items()))
+    if s.suggested_me:
+        print(f"you are probably: {s.suggested_me} (the file's header names the other person); use --me \"{s.suggested_me}\"")
     print(f"messages: {s.messages}  ({_fmt(s.kinds)})")
     print(f"system lines skipped: {events_text(s.system_events, s.events)}")
     for w in s.warnings:

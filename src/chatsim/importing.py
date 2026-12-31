@@ -66,6 +66,14 @@ class Sniff:
     events: Dict[str, int] = field(default_factory=dict)
     warnings: List[str] = field(default_factory=list)
     uncertain_names: List[str] = field(default_factory=list)
+    partner: Optional[str] = None       # the other person as the file's header names it (LINE phone)
+
+    @property
+    def suggested_me(self) -> Optional[str]:
+        """In a chat of two, the participant the header does not name: the one who saved the file."""
+        if self.partner and len(self.participants) == 2 and self.partner in self.participants:
+            return next(n for n in self.participants if n != self.partner)
+        return None
 
 
 def sniff_file(path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
@@ -86,6 +94,7 @@ def sniff_file(path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
     s.kinds = _kinds(result.messages)
     s.system_events, s.events = result.system_events, dict(result.events)
     s.warnings, s.uncertain_names = list(result.warnings), list(result.uncertain_names)
+    s.partner = result.partner
     return s
 
 

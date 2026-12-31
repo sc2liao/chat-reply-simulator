@@ -89,6 +89,11 @@ def write_text_file(path: Path, data: str) -> None:
     _atomic_write(path, data)
 
 
+def _parser_family(parser: str) -> str:
+    """The importer's name of a parser id: "line_pc-v3" -> "line_pc" (see importers.parser_id)."""
+    return parser.rsplit("-v", 1)[0]
+
+
 def inside_git_worktree(path: Path) -> bool:
     """True if `path` lies inside a git working tree (a folder above it has .git). Private files must not go there."""
     p = Path(path).resolve()
@@ -196,6 +201,14 @@ class Vault:
                 "(keep your original export files), or use the same settings as before."
             )
         saved_parser = meta.get("parser")
+        if parser and saved_parser and _parser_family(saved_parser) != _parser_family(parser):
+            raise StoreError(
+                f"'{pid}' was saved from a '{_parser_family(saved_parser)}' export, but this file is a "
+                f"'{_parser_family(parser)}' export. One person comes from one kind of export, because the apps write "
+                "stickers, calls and notices differently and the same message would be stored twice (D36). "
+                "Import this file as a new person with --person NEW_ID, compare the two with `chatsim stats`, "
+                "and remove the old one if the new one is complete."
+            )
         if parser and saved_parser != parser:
             raise StoreError(
                 f"'{pid}' was saved with parser '{saved_parser or 'unknown (an older chatsim)'}', "

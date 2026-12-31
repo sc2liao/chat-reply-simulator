@@ -80,3 +80,45 @@ SAMPLE_LINE_PC_EVENTS = (
     "10:12 小華 好\n"
     "10:13 Message unsent.\n"
 )
+
+# LINE phone export style (Traditional Chinese interface, docs/LINE_PHONE_FORMAT.md), all invented.
+# 12 messages: a sticker, a video, a photo, a call, a message of several lines in quotes, a tab inside
+# the text, an unknown bracket word kept as text, and a date with the wrong weekday inside a message
+# (2026-12-30 is a Wednesday); 2 notices are skipped (an unsent message, a line without a sender).
+SAMPLE_LINE_PHONE = (
+    "[LINE] 與小華的聊天記錄\n"
+    "儲存日期： 2026/02/01 10:00\n"
+    "\n"
+    "2026/01/05（一）\n"
+    "09:00\t小明\t早安\n"
+    "09:01\t小華\t[貼圖]\n"
+    "09:01\t小華\t今天要幹嘛\n"
+    "09:05\t小明\t\"第一行\n"
+    "第二行\n"
+    "\n"
+    "第四行\"\n"
+    "09:06\t小華\t[影片]\n"
+    "09:07\t小明\t欄位\t裡有 tab\n"
+    "09:08\t小華\t[照片]\n"
+    "09:10\t小明\t☎ 您已取消通話\n"
+    "09:11\t小華\t[哭哭]\n"
+    "09:12\t小華\t小華已收回訊息\n"
+    "09:13\t一行沒有寄件人的通知\n"
+    "\n"
+    "2026/01/06（二）\n"
+    "20:30\t小華\t晚上見\n"
+    "20:31\t小明\t要記得\n"
+    "2026/12/30（一）\n"
+    "20:35\t小華\t好喔\n"
+)
+
+# The same layout from a phone set to 12-hour time (上午 = a.m., 下午 = p.m.), with weekday variants.
+SAMPLE_LINE_PHONE_12H = (
+    "[LINE] 與小華的聊天記錄\n"
+    "2026/01/04(星期天)\n"
+    "上午12:05\t小明\t還沒睡\n"
+    "2026/01/05(週一)\n"
+    "上午9:30\t小華\t早\n"
+    "下午12:10\t小明\t午餐\n"
+    "下午9:05\t小華\t晚安\n"
+)
