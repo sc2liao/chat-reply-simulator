@@ -5,14 +5,24 @@ POST /api/embed like Ollama does, records every request body, and can be told to
 """
 import hashlib
 import json
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+class _QuietServer(ThreadingHTTPServer):
+    """Tests close connections on purpose (timeouts, broken answers): do not print those as errors."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class StubOllama:
     def __init__(self, models=("stub-chat:1b", "stub-embed:1b"), embed_models=("stub-embed:1b",),
-                 reply="好啊～\n你呢？", dim=16):
+                 reply="好啊～\n你呢？", dim=16, port=0):
         self.models = list(models)
         self.embed_models = set(embed_models)
         self.reply = reply                 # str, or a function(request_body) -> str
@@ -86,7 +96,7 @@ class StubOllama:
                     return None
                 return self._send(404, {"error": "not found"})
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = _QuietServer(("127.0.0.1", port), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
 

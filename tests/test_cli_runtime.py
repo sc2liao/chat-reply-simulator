@@ -112,6 +112,24 @@ class RuntimeCliTests(unittest.TestCase):
         self.assertIn("no examples", out)
         self.assertNotIn("例 1", self.stub.chat_bodies()[-1]["messages"][0]["content"])
 
+    def test_resource_settings_reach_ollama(self):
+        self.v("settings", "cpu_threads", "2")
+        self.v("settings", "keep_alive", "0")
+        code, out, err = self.v("index", OTHER)
+        self.assertEqual((code, err), (0, ""), out)
+        self.v("chat", OTHER, inputs=["在嗎"])
+        embeds = [b for p, b in self.stub.requests if p == "/api/embed"]
+        self.assertTrue(embeds)
+        self.assertTrue(all(b["options"] == {"num_thread": 2} and b["keep_alive"] == 0 for b in embeds))
+        chat = self.stub.chat_bodies()[-1]
+        self.assertEqual((chat["options"]["num_thread"], chat["keep_alive"]), (2, 0))
+        self.v("settings", "cpu_threads", "--unset")
+        self.v("settings", "keep_alive", "--unset")
+        self.v("chat", OTHER, inputs=["在嗎"])
+        chat = self.stub.chat_bodies()[-1]
+        self.assertNotIn("num_thread", chat["options"])
+        self.assertEqual(chat["keep_alive"], "10m")
+
     def test_embedding_retrieval_needs_an_index(self):
         code, _, err = self.v("chat", OTHER, "--retrieval", "embedding", inputs=["在嗎"])
         self.assertEqual(code, 2)
@@ -141,18 +159,18 @@ class RuntimeCliTests(unittest.TestCase):
         self.assertIn("style distance", out)
 
     def test_eval_examples_come_only_from_before_the_test_period(self):
-        import chatsim.cli as cli
         import chatsim.runtime as runtime
         pickers = []
+        original = runtime.picker_factory
 
         def spy(*args, **kwargs):
-            factory = runtime.picker_factory(*args, **kwargs)
+            factory = original(*args, **kwargs)
 
             def wrapped(role):
                 pickers.append(factory(role))
                 return pickers[-1]
             return wrapped
-        with mock.patch.object(cli, "picker_factory", spy):
+        with mock.patch.object(runtime, "picker_factory", spy):
             code, out, _ = self.v("eval-generate", OTHER, "--limit", "2", "--test-fraction", "0.5")
         self.assertEqual(code, 0, out)
         meta_file = next(Vault(self.vault).person_path(OTHER, "evals").glob("*.meta.json"))

@@ -1,9 +1,9 @@
 # Setting up another PC
 
-About ten minutes plus the model downloads. chatsim is plain Python source: no installer, no EXE, nothing from pip.
-Every step that installs or downloads something is done by you, never by chatsim.
+About ten minutes plus the model downloads. chatsim is plain Python source with plain `.bat`/`.sh` launchers: no installer, no EXE.
+`setup.bat` checks the PC and installs what is missing, but it asks before every change, and it never uses administrator rights.
 
-## 1. Python
+## 1. Python and the code
 
 Python 3.10 or newer. Check in a terminal:
 
@@ -13,73 +13,98 @@ py -3 --version
 
 If it is missing, install it from python.org or the Microsoft Store. On a company PC, check first that you may install it.
 
-## 2. The code
-
-Clone into a local folder, not into a synced cloud folder (sync tools and git get in each other's way):
+Clone the code into a local folder, not into a synced cloud folder (sync tools and git get in each other's way):
 
 ```
 git clone https://github.com/sc2liao/chat-reply-simulator.git
 cd chat-reply-simulator
-py -3 -m unittest discover -s tests
 ```
 
-The tests must end with `OK`. They use invented data and a fake Ollama server, so they need no network.
-
-Only if you will commit from this PC, once per clone:
+Only if you will commit from this PC, once per clone (setup checks both):
 
 ```
-git config core.hooksPath .githooks
 git config user.name sc2liao
 git config user.email 30033342+sc2liao@users.noreply.github.com
 ```
 
-The first line turns on the privacy check before each commit. The noreply address keeps your real e-mail out of the public history (AGENTS.md, D17).
+The noreply address keeps your real e-mail out of the public history (AGENTS.md, D17).
 
-## 3. Ollama and the models
-
-Install Ollama from https://ollama.com (on a company PC, check first that you may). Then:
+## 2. Check the PC first
 
 ```
-py -3 run_chatsim.py doctor
+setup.bat --check
 ```
 
-`doctor` shows the RAM, the NVIDIA GPU (if any), the chosen tier and chat model, whether Ollama answers, and the `ollama pull ...` command
-for each missing model. Run those commands yourself; they are large downloads. Run `doctor` again: it ends without problems when everything is in place.
+This changes nothing. It shows the RAM, the NVIDIA GPU and its memory (if any), the tier and chat model that fit, the free disk space for the models,
+and a list of what is still missing. Without an NVIDIA GPU, replies run on the CPU (a few seconds each) and training is not practical on that PC.
+
+If you want another chat model than the tier's choice (for example the same model on every PC, so trained add-ons fit everywhere), decide it now: `setup.bat --model qwen3:8b`.
+
+## 3. Set it up
+
+```
+setup.bat
+```
+
+It goes through these steps and asks before each change (`setup.bat --yes` answers yes to all):
+
+1. a private Python environment `.venv` in the code folder, with the packages in `requirements.txt` (today `cryptography`, for packs). The system Python is not changed;
+2. Ollama: installed with winget (the official package, for this user only) if it is missing, and started if it is not running;
+3. the chat model and the embedding model (`ollama pull`, several GB: the question shows the size);
+4. the privacy check that git runs before each commit;
+5. the tests (they use invented data and a fake Ollama server).
+
+At the end it prints a summary. `ready` means everything is in place; otherwise it lists what is still to do. Run it again at any time: it skips what is done.
+On Linux: `./setup.sh` (it prints Ollama's install command instead of running it, because that needs administrator rights).
 
 The embedding model must be the same on every PC (it is set in `config/tiers.json`), otherwise indexes cannot be compared or moved.
 
-## 4. Settings for this PC (optional)
+## 4. Your saved people
+
+On the old PC, write a person into an encrypted pack:
 
 ```
-py -3 run_chatsim.py settings                        # show everything and where each value comes from
-py -3 run_chatsim.py settings chat_model qwen3:4b    # a smaller model if replies are too slow
-py -3 run_chatsim.py settings examples 3             # fewer examples: a shorter prompt, faster on a CPU
-py -3 run_chatsim.py settings tier s                 # force a tier from config/tiers.json
-py -3 run_chatsim.py settings chat_model --unset     # back to the default
+chatsim.bat pack PERSON --out E:\person.cpack
 ```
 
-The settings file is `settings.json` in this PC's vault (`py -3 run_chatsim.py where`). It is never in git and never in a pack.
-
-## 5. Your saved people
-
-Encrypted packs (`chatsim pack` / `unpack`, P6-1) are not available yet. Until then, import the chat export again on this PC:
+It asks for a passphrase twice (at least 10 characters; a few words are easiest to remember). On the new PC, after `setup.bat`:
 
 ```
-py -3 run_chatsim.py import "D:\path\to\export.txt" --me "YOUR NAME AS SHOWN IN THE EXPORT"
-py -3 run_chatsim.py index PERSON                    # only if the embedding model is installed
-py -3 run_chatsim.py chat PERSON
+chatsim.bat unpack E:\person.cpack
+chatsim.bat index PERSON          # builds the example index if the pack had none for this PC's embedding model; quick when it was copied
+chatsim.bat ui
 ```
 
-Carry the export file on a USB drive or a personal storage you trust, never in a company-managed cloud folder (OneDrive or SharePoint at work),
-and keep it outside the code folder. Use the same `--me` name and person id on every PC, so a later pack merges into the same person.
+Carry the pack on a USB drive or a personal storage you trust, never in a company-managed cloud folder (OneDrive or SharePoint at work): `pack` refuses
+those and git folders. Without the passphrase nobody can read the pack, and a lost passphrase cannot be recovered. Unpacking a person who is already
+saved adds only the messages that PC did not have. Settings are not packed: each PC keeps its own.
+
+Instead of a pack, you can also import the chat export again on the new PC (`chatsim.bat import ...`, same `--me` name and person id as on the other PCs).
+
+## 5. Settings for this PC (optional)
+
+```
+chatsim.bat settings                        # show everything and where each value comes from
+chatsim.bat settings chat_model qwen3:4b    # a smaller model if replies are too slow
+chatsim.bat settings examples 3             # fewer examples: a shorter prompt, faster on a CPU
+chatsim.bat settings cpu_threads 4          # leave CPU for other programs while a reply is written
+chatsim.bat settings keep_alive 0           # free the model's memory right after each reply
+chatsim.bat settings chat_model --unset     # back to the default
+```
+
+The settings file is `settings.json` in this PC's vault (`chatsim.bat where`). It is never in git and never in a pack. README.md lists every setting.
 
 ## When something goes wrong
 
 | Message | What to do |
 |---|---|
-| `Ollama does not answer at http://127.0.0.1:11434` | Start Ollama (the tray app, or `ollama serve` in a terminal). |
-| `The model '...' is not on this PC` / `MISSING` in `doctor` | Run the `ollama pull ...` command shown with the message. |
+| `Python 3.10 or newer is needed` (setup.bat) | Install Python from python.org or the Microsoft Store, then run `setup.bat` again. |
+| `Packs need the 'cryptography' package` | Run `setup.bat` once: it installs it into `.venv`, which `chatsim.bat` then uses. |
+| `Ollama does not answer at http://127.0.0.1:11434` | Run `setup.bat` (it offers to start Ollama), or start the Ollama app yourself. |
+| `The model '...' is not on this PC` / `MISSING` in `doctor` | Run `setup.bat`, or the `ollama pull ...` command shown with the message. |
 | Replies are slow | Normal on a PC without an NVIDIA GPU: the first reply loads the model. Try a smaller `chat_model` or fewer `examples`. |
 | `Ollama did not answer within 300 s` | The model is too big for this PC, or still loading: try a smaller `chat_model`, or raise `timeout_s`. |
 | `ollama_url '...' is not this PC` | `ollama_url` must be this PC. Another machine only with `settings allow_remote_ollama true`: the chats then leave this PC. |
+| `Wrong passphrase, or the pack file was changed or damaged` | Type the passphrase again (it is case-sensitive). If it still fails, make a new pack on the old PC. |
+| The web page says `Open the address that chatsim ui printed` | Use the full address from the terminal (with `#token=...`), or start `chatsim.bat ui` again. |
 | A program is blocked or disappears | Endpoint protection may have stopped it. Do not try variants: note the command, the path, the message and the time, and ask IT. |

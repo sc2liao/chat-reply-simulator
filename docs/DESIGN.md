@@ -1,7 +1,7 @@
 # DESIGN
 
-Status (2026-12-31): P1-P4 are implemented and tested, and P6-2 (per-PC settings). P5 (fine-tuning), P6-1 (packs), P7 (UI)
-and P8 (more importers) are design only. Keep this file true. When a decision changes, edit it here and add a line to the
+Status (2026-12-31): P1-P4, P6 (packs, per-PC settings, `chatsim setup`) and P7 (local web page) are implemented and tested.
+P5 (fine-tuning) and P8 (more importers) are design only. Keep this file true. When a decision changes, edit it here and add a line to the
 decision log in `AGENTS.md`.
 
 ## 1. What the program does
@@ -40,7 +40,8 @@ Vault layout (everything except `adapters/` exists today):
 
 Settings (`settings.py`, `chatsim settings KEY VALUE`): `ollama_url` (default `http://127.0.0.1:11434`; an address that is not this PC
 is refused unless `allow_remote_ollama` is true, because chats would leave the PC, decision D26), `tier`, `chat_model`, `embedding_model`,
-`examples`, `examples_refresh`, `temperature` (0.8), `max_reply_tokens` (120), `live_turns` (8), `timeout_s` (300).
+`examples`, `examples_refresh`, `temperature` (0.8), `max_reply_tokens` (120), `live_turns` (8), `timeout_s` (300),
+and the resource settings `cpu_threads` (0 = Ollama decides) and `keep_alive` (`10m`) (section 7, decision D30).
 Command-line options beat settings, settings beat the hardware tier.
 
 ## 3. Data model (`models.py`)
@@ -90,6 +91,20 @@ before parser versions were recorded (decision D15).
 | Embedding model | turns text into vectors for finding similar past exchanges (P4) | **Same on every PC and for indexing and querying** (default `qwen3-embedding:0.6b`, compare `bge-m3`). Then an index can travel. |
 | Chat model | writes the reply | **Per PC**, by hardware tier (`config/tiers.json`, override in `<vault>/settings.json`). |
 | LoRA adapter (optional, P5) | small add-on trained on one person's chat | Valid **only with the exact base model it was trained on**. Stored per base tag. A PC whose tier uses another base falls back to retrieval-only for that person. |
+
+**What can move to another PC** (the owner's question: is trained data portable, and can another model use it or keep training?).
+The saved messages are the source of everything else. Everything below them can be rebuilt from them, so nothing is lost when a PC uses another model.
+
+| Item | Travels? | With another model? |
+|---|---|---|
+| Messages (`person.json`, `messages.jsonl`) | Yes, in a pack (section 9) | Yes. Any chat model can use them as examples, and any base model can be trained on them. |
+| Datasets (`datasets/*.jsonl`) | Not packed: `export-finetune` rebuilds them from the messages in seconds | Yes (plain text) |
+| Embedding index (`index.sqlite`) | Yes, in a pack, when both PCs use the same embedding model (the same everywhere by default, D3) | The chat model does not matter. With another embedding model, `chatsim index PERSON` rebuilds it (seconds to minutes). |
+| LoRA adapter (P5) | Yes (tens of MB; packs will carry them in P5) | Only with the exact base it was trained on (e.g. `qwen3:8b`): it changes that model's weights and means nothing to another model, like a patch for one firmware version. On a PC with the same base it can be used, and trained further on new chats. A PC with another base (e.g. `qwen3:14b`) trains its own adapter from the same messages. |
+| Chat and embedding models | No: each PC downloads its own (`chatsim setup`) | - |
+| Settings (`settings.json`) | No: they describe one PC | - |
+
+So a person can be trained once per base model. A fixed chat model per PC (`chatsim setup --model TAG` or `chatsim settings chat_model TAG`) keeps that PC's adapters valid when the tier table changes.
 
 Tier table (from the owner's other project): NVIDIA GPU 22 GB+ or 30 GB+ RAM -> qwen3:30b; GPU 11 GB+ -> qwen3:14b; GPU 6 GB+ or 12 GB+ RAM -> qwen3:8b; 7 GB+ RAM -> qwen3:4b; otherwise qwen3:1.7b.
 Each tier also sets `examples`, the number of real example replies put into the prompt (10, 8, 6, 4, 3): on a CPU every prompt token is waiting time.
@@ -145,8 +160,27 @@ Search is brute-force cosine in pure Python (`math.sumprod`); the vectors are lo
 can never be its own example. The index holds every exchange (it is built for chatting); the cutoff is applied when searching, so an evaluation needs no
 separate index. The roadmap asked that evaluation "never index the test split": this meets that goal, and a test checks that every example comes from before the cutoff.
 
+**Embedding models compared** (P4-4, decision D31; 2026-12-31, invented data only, this PC's CPU). Invented chat lines were paired with a paraphrase
+written with other words. For each paraphrase the search had to find its partner among all candidates; the table gives how often the partner came first
+(top-1) and the mean reciprocal rank (MRR: 1.0 = always first, 0.5 = on average second).
+
+| Test | Word overlap (TF-IDF) | `qwen3-embedding:0.6b` | `bge-m3` |
+|---|---|---|---|
+| One-line queries, 30 pairs | 20% (MRR 0.35) | 83% (MRR 0.91), 4.1 s for 60 texts | 93% (MRR 0.97), 2.9 s |
+| Two-turn queries (what `index` stores), 20 pairs | 55% (MRR 0.60) | 100% (MRR 1.00), 4.8 s for 40 texts | 95% (MRR 0.97), 2.8 s |
+
+Both embedding models find the meaning even when no word is shared, which word overlap cannot. Indexing about 300 invented exchanges took 37 s with
+`qwen3-embedding:0.6b` and 29 s with `bge-m3`, model loading included; both give 1024 numbers per vector. The default stays `qwen3-embedding:0.6b`:
+it is half the download (0.6 GB instead of 1.2 GB) and did best on the two-turn queries the program actually sends. These are small invented tests.
+The final choice is made on the real chat, by the owner, with `eval-generate`, `eval-style` and `blind-test` (section 13).
+
+**Ideas not built yet** (each is a small change; pick them up when the owner asks):
+* a per-person note ("about this person": age, relation, how they usually talk), stored in the vault and added to the system prompt;
+* the current date and time in the prompt, so a reply fits the time of day ("good night" at 23:00);
+* a slightly higher temperature for "Another reply" / `/regen`, so a second answer differs more from the first.
+
 Risks still open: replies are often very short, so the previous turns matter more than any "personality" description;
-stickers and photos that text cannot express (Q6); and how well the small tiers (qwen3:1.7b, 4b) follow the examples (not measured yet).
+stickers and photos that text cannot express (the owner kept placeholders like `[sticker]` in replies, Q6); and how well the small tiers (qwen3:1.7b, 4b) follow the examples (not measured yet).
 
 ## 7. Route B: fine-tuning (P5)
 
@@ -155,11 +189,28 @@ Planned right after retrieval works and the evaluation harness exists (the owner
 * **Data**: P2 exports exchanges as chat-format JSONL (`system` + context turns as `user`/`assistant` + the person's reply as the final `assistant`).
   The person is `assistant`, the owner is `user`. Bubbles of one turn are joined with a newline; the runtime splits on newlines (decision D10).
 * **Method**: LoRA or QLoRA on the same base model tag that the target PC runs. Rough memory need for QLoRA on a 7-8B model is about 6-8 GB of VRAM at minimum, 16 GB comfortable;
-  bigger bases need more. Training needs more memory than answering, so train on the strongest PC or on a rented GPU. **Renting sends the (redacted) chats to another company; only with the owner's explicit OK.**
+  bigger bases need more. Training needs more memory than answering, so train on the strongest PC with an NVIDIA GPU (Q3: which one?).
+  Training stays on the owner's PCs: renting a GPU would send the (redacted) chats to another company, which rule 2 excludes unless the owner explicitly decides otherwise.
+* **Hardware reality**: a PC without an NVIDIA GPU (like the development PC) would need days for one training run and would be busy all that time,
+  so the program will not offer training there. Such a PC still uses adapters trained elsewhere, if it runs the same base model.
 * **Output**: `adapters/<base-slug>/vNNNN/` with the adapter files and `manifest.json` (base tag and digest, dataset hash, parameters, date, evaluation scores). Never overwrite an older version.
 * **Serving**: an Ollama Modelfile with `FROM <base tag>` and `ADAPTER <path>`, then `ollama create chatsim-<person>-vNNNN`. A mismatch between the base the adapter was trained on and the `FROM` model gives erratic output, so the program checks the tags before activating.
 * **Gate**: an adapter is used only if it beats the retrieval baseline on the held-out data (P2 metrics + a blind test). Otherwise keep route A.
 * Retrieval and fine-tuning can be combined (adapter model + retrieved examples).
+
+**Training must not disturb normal use** (decision D30; the owner: "not broken the normal computer use, run in background, or the fixed model, adjust the resource occupy").
+To be built in P5; the chat side exists today.
+
+* **Separate background process** (a later `chatsim train PERSON`): it runs at low priority (Windows "below normal" or "idle" priority class,
+  `nice` on Linux), so programs the owner uses get the CPU first, and a closed terminal does not stop it.
+* **Limits per PC** (in `settings.json`): GPU memory (VRAM) share, CPU threads, batch size. Three ready profiles: `light` (small batch, half the
+  threads, for use while working), `balanced` (default), `full` (everything, e.g. at night).
+* **Checkpoints**: the adapter is saved every few minutes of training, so `pause`, `stop` and a crash lose at most that much; `resume` continues
+  from the last checkpoint. An optional time window (e.g. 23:00-07:00) starts and pauses training by itself.
+* **Chat during training**: on one GPU, the chat model and the training compete for memory. The program warns, and can pause training while a chat is open.
+* **Fixed base model**: training always uses the base model fixed for that PC (`chat_model`), because an adapter works only with its base (section 5).
+* **Chat today**: `cpu_threads` limits the CPU threads Ollama uses for chatsim (fewer threads keep the PC responsive, replies get slower);
+  `keep_alive` frees the model's memory after a pause (`0` = at once, default `10m`). Both are sent with every request; they apply to the models chatsim loads.
 
 ## 8. New chats after training (the owner's question)
 
@@ -174,25 +225,34 @@ Every version is evaluated on a time-based hold-out (the most recent part of the
 
 ## 9. Moving people between PCs (P6)
 
-* Code travels by git. The vault never does.
-* A person travels as an **encrypted pack** (`chatsim pack` / `chatsim unpack`): a manifest + `person.json` + `messages.jsonl`,
-  optionally the index (only valid if the embedding model and vector size are identical, otherwise rebuild) and adapters (only usable on PCs whose tier uses the same base tag).
-  Encryption with a passphrase asked interactively (never on the command line), authenticated encryption, a key derived with scrypt.
-  Use a well-known library (`cryptography`: AES-GCM + scrypt) or the `age` tool; do not invent cryptography. Python's standard library has
-  scrypt (`hashlib.scrypt`) but no authenticated cipher, so packs need one of the two, and installing it needs the owner's OK (P6-1 waits for it).
-  Per-PC settings (P6-2) are done: `<vault>/settings.json`, never in packs.
-* Packs must not be stored in company-managed cloud folders (OneDrive/SharePoint at work). Use a USB drive or a personal storage the owner trusts.
-* Model files, API keys and settings are per PC and are not in packs.
-* Importing a pack into a vault that already has the person merges by message key, like importing another export.
+* Code travels by git. The vault never does. A new PC is prepared with `chatsim setup` (section 14, `docs/NEW_PC.md`).
+* A person travels as an **encrypted pack** (`pack.py`, decision D29): `chatsim pack PERSON --out FILE` on the old PC, `chatsim unpack FILE` on the new one.
+  * **Contents**: a zip with `manifest.json` (person id, message count, parser, redaction profile, index model, a SHA-256 per file), `person.json`,
+    `messages.jsonl` and, unless `--no-index`, `index.sqlite`. Adapters will be added in P5 (only usable where the same base model runs).
+  * **Encryption**: AES-256-GCM (authenticated: any change to the file makes `unpack` fail, and nothing is saved) with a key made from the owner's
+    passphrase by scrypt (n=2^17, r=8, p=1, a random salt per pack: about 0.8 s and 128 MB per guess, so guessing is slow).
+    The file starts with `CHATSIM-PACK`, the header length and a small JSON header (format, key settings, nonce); the header holds nothing private,
+    not even the person id, and is authenticated too. The library is `cryptography` (installed into `.venv` by setup); no home-made cryptography.
+  * **Passphrase**: at least 10 characters, typed at a hidden prompt (twice when packing), never on the command line (shell history). The text is
+    normalised (Unicode NFC), so the same passphrase typed on another PC or keyboard gives the same key. A lost passphrase cannot be recovered.
+  * **Where**: `pack` refuses a folder inside a git working tree and company-managed cloud folders (OneDrive for work or school, SharePoint).
+    Use a USB drive or a personal storage the owner trusts. It does not replace an existing file without `--force`.
+  * **Unpack**: a new person is copied (and gets an import entry `format: pack`); a person who is already saved is merged by message key through
+    `Vault.add_import`, like another export, so the redaction-profile and parser checks apply. The index is copied only if it was built with this
+    PC's embedding model and the PC has no index for the person yet; otherwise `chatsim index PERSON` builds or updates it. `--person ID` saves under another id.
+* Model files, API keys and settings are per PC and are not in packs. Per-PC settings (P6-2): `<vault>/settings.json`.
 
 ## 10. Privacy and safety rules the design relies on
 
 * Chats are private data about the owner **and the other person**. Nothing leaves the PC except local calls to Ollama (127.0.0.1) and model downloads the owner asked for.
-  The program refuses an Ollama address that is not this PC unless the owner sets `allow_remote_ollama` (decision D26), and it never downloads a model itself (`doctor` prints the `ollama pull` command).
-* The program only shows suggestions and simulated replies to the owner; it never sends messages anywhere. The live conversation in `chat` is not saved.
+  The program refuses an Ollama address that is not this PC unless the owner sets `allow_remote_ollama` (decision D26). Only `chatsim setup` downloads
+  (Ollama, models, Python packages), and it asks before each step (D28); `doctor` only prints the `ollama pull` command.
+* The program only shows suggestions and simulated replies to the owner; it never sends messages anywhere. The live conversation in `chat` and `ui` is not saved.
 * Test data is invented. Commands that manage data print counts and ids, never message text (there is a test for it).
-  Two commands show chat text on purpose, to the owner at the keyboard: `chat` (the simulated replies) and `blind-test` (real past conversations
+  Three commands show chat text on purpose, to the owner at the keyboard: `chat` and `ui` (the simulated replies) and `blind-test` (real past conversations
   next to generated replies). AI agents never run them, or `eval-generate` (its output file holds generated text), on real data (AGENTS.md, rule 1).
+* The web page (section 15) listens on 127.0.0.1 only and needs the random token of the address it opened; it loads nothing from the internet.
+* Packs are encrypted and authenticated, and are refused inside git folders and company cloud folders (section 9).
 * The vault folder is created with owner-only permissions where the OS supports it.
 
 ## 11. Evaluation and datasets (P2, `dataset.py`, `metrics.py`, `prompts.py`)
@@ -227,12 +287,53 @@ the two sides write very differently, so a *per-person* style is learnable, but 
 
 ## 13. Open technical questions
 
-* Is `qwen3-embedding:0.6b` good enough on short Chinese chat, or is `bge-m3` better? Neither is installed on the development PC yet (a download needs the owner's OK).
-  How to decide (P4-4): build the index with each model (`chatsim settings embedding_model TAG`, then `chatsim index PERSON --rebuild`), run
-  `eval-generate` and `eval-style` for both on the same person, run `blind-test`, and keep the better one in `config/tiers.json`.
-  Until then lexical search is used, which works without any model.
+* Is `qwen3-embedding:0.6b` good enough on the real chat, or is `bge-m3` better? Both are installed on the development PC and were close on invented
+  paraphrases (section 6, D31); the default stays `qwen3-embedding:0.6b`. How the owner decides on the real chat: build the index with each model
+  (`chatsim settings embedding_model TAG`, then `chatsim index PERSON --rebuild`), run `eval-generate` and `eval-style` for both on the same person,
+  run `blind-test`, and keep the better one in `config/tiers.json` (the same on every PC, D3).
 * Answered (2026-12-31): `think: false` on `/api/chat` works on Ollama 0.40.26 for qwen3:8b and qwen2.5:7b. The program uses only the native API, not the OpenAI-compatible one.
 * How many examples suit the small tiers (qwen3:1.7b/4b)? The table guesses 4 and 3; measure with `eval-style` on a PC of that tier.
-* Best way to handle photos and stickers in replies: skip, or let the model emit `[sticker]`? Today the examples show `[sticker]`, so the model may copy it (Q6, ask the owner).
+* Photos and stickers in replies: the owner kept the default (2026-12-31, Q6): the examples show `[sticker]` and `[photo]`, so a reply may contain them.
 * Does Ollama's `ADAPTER` line load a LoRA trained on the chosen Qwen base? Ollama's adapter import was documented for only some model families, so test it
   on the installed version at the start of P5-1. If it does not work, the fallback is a merged model per person (several GB each) instead of a small adapter.
+* Which training tool runs well on the training PC (Windows directly, or Linux)? Decide in P5-1 on that PC, after Q3; a Linux subsystem (WSL) would be new software and needs the owner's OK.
+* Does `cpu_threads` (Ollama's `num_thread`) make Ollama reload a model that is already loaded with another value? If the owner changes it often, measure it with `chat --timing`.
+
+## 14. Setting up a PC (`chatsim setup`, `setup_pc.py`)
+
+`setup.bat` (Windows) or `./setup.sh` (Linux) runs `python run_chatsim.py setup` (decision D28). It checks this PC and asks before every change;
+`--check` only reports, `--yes` answers yes to every question, `--model TAG` fixes this PC's chat model, `--no-models` skips the model downloads,
+`--skip-tests` skips the test run. Steps, in order:
+
+1. **Python**: 3.10 or newer (otherwise it stops: install it from python.org).
+2. **Device**: RAM, NVIDIA GPU and VRAM (`hw.py`), the tier and its models, and whether the disk has room for the models (`download_gb` in `config/tiers.json`, plus 2 GB).
+   Without an NVIDIA GPU it says that replies run on the CPU and that training is not practical on this PC.
+3. **Python packages**: creates `.venv` in the code folder (git-ignored; the system Python is not changed) and installs the pinned `requirements.txt`
+   (today `cryptography`, for packs). `run_chatsim.py` and `chatsim.bat` then use `.venv` by themselves (`CHATSIM_NO_VENV=1` turns that off).
+4. **Ollama**: if it answers, fine. If it is not installed: on Windows with winget it offers `winget install --id Ollama.Ollama --exact`
+   (the official package, installed for this user only, no administrator rights); on Linux it prints Ollama's install command, which needs
+   administrator rights that chatsim never uses. If Ollama is installed but not running, it offers to start it, then waits up to 30 s.
+   A remote `ollama_url` is only reported, never changed.
+5. **Models**: `ollama pull` for the tier's chat model and the embedding model, with their sizes in the question.
+6. **Git**: turns on the privacy check before each commit (`core.hooksPath .githooks`) and warns, without printing it, when the commit e-mail is not a GitHub noreply address (D17).
+7. **Tests**: runs the test suite with the `.venv` Python.
+
+Each step ends as `ok`, `done` (changed now), `todo` (with what is still needed) or `skipped`; the summary lists every `todo` and the exit code is 1 while any is left.
+When a step fails because a security program blocked it, setup says to stop and ask IT (command, message, time) instead of trying other ways (AGENTS.md, rule 5).
+
+## 15. Web page (`chatsim ui`, `webui.py`, `ui/index.html`)
+
+`chatsim ui` (or `chatsim.bat ui`) starts a small web server on 127.0.0.1 and opens the page in the default browser (decision D27); `--no-browser` only prints the address,
+`--port N` picks the port (default: any free port). Ctrl+C in the terminal stops it. The page shows the saved people, the chat model, tier, CPU/GPU and Ollama status,
+a mode switch ("Simulate them" / "Suggest my reply"), "Another reply" (`/regen`), "New conversation" (`/clear`) and an optional speed line per reply.
+Enter sends; Shift+Enter starts a new bubble; while a Chinese input method is composing, Enter belongs to the input method.
+
+* **Server**: Python's `http.server` (no package), one thread per request. A conversation is a `simulate.Conversation`, the same class `chat` uses.
+  Up to 20 conversations are kept in memory (the oldest is dropped); nothing is written to disk.
+* **API** (JSON): `GET /api/state`; `POST /api/session` (person, mode), `/api/mode`, `/api/clear`; `POST /api/send` and `/api/regen` stream the reply
+  as one JSON object per line (`{"bubble": ...}` per bubble, then `{"done": ...}` with the speed numbers, or `{"error": ...}`).
+* **Safety**: the address that is opened carries a random token after `#`; the page keeps it in the tab's session storage and removes it from the
+  address bar. Every API call must send it (compared in constant time); requests whose Host is not `127.0.0.1:PORT`/`localhost:PORT` (DNS rebinding)
+  or whose Origin is another site are refused. Bodies are limited to 64 KB, a message to 4,000 characters. The page loads nothing from the internet and
+  runs under a strict Content-Security-Policy (only its own script, with a random nonce per start); chat text is inserted with `textContent`, never as HTML.
+  The terminal prints only the address; requests are not logged.

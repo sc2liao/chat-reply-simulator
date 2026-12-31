@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from .dataset import Person, bubble_text
 from .llm import ChatResult, OllamaClient, strip_think
@@ -141,6 +141,8 @@ class Simulator:
         live_turns: int = 8,
         example_context_turns: int = 2,
         refresh: str = "turn",
+        keep_alive: Union[str, int] = "10m",
+        cpu_threads: int = 0,
     ):
         """refresh: "turn" = new examples for every message (most relevant); "start" = examples chosen for the
         first message and kept until reset(), so the prompt start stays the same and Ollama can reuse its
@@ -159,6 +161,8 @@ class Simulator:
         self.live_turns = live_turns
         self.example_context_turns = example_context_turns
         self.refresh = refresh
+        self.keep_alive = keep_alive
+        self.cpu_threads = cpu_threads
         self._kept: Dict[str, List[Exchange]] = {}
 
     def picker(self, role: str) -> Optional[ExamplePicker]:
@@ -191,13 +195,59 @@ class Simulator:
     ) -> Tuple[List[str], ChatResult]:
         """The simulated reply of `role` to the conversation so far, as bubbles."""
         msgs, _ = self.messages_for(transcript, role)
-        options = {"temperature": self.temperature, "top_p": 0.9, "num_predict": self.max_reply_tokens}
+        options: Dict[str, Any] = {"temperature": self.temperature, "top_p": 0.9, "num_predict": self.max_reply_tokens}
+        if self.cpu_threads:
+            options["num_thread"] = self.cpu_threads
         if on_bubble is None:
-            result = self.client.chat(self.model, msgs, options=options, keep_alive="10m")
+            result = self.client.chat(self.model, msgs, options=options, keep_alive=self.keep_alive)
             return split_bubbles(result.text, self.language), result
         stream = BubbleStream(self.language, on_bubble)
-        result = self.client.chat(self.model, msgs, options=options, keep_alive="10m", on_text=stream.feed)
+        result = self.client.chat(self.model, msgs, options=options, keep_alive=self.keep_alive, on_text=stream.feed)
         return stream.finish(), result
+
+
+class Conversation:
+    """One live conversation: the transcript and whose replies are simulated. Kept in memory only, never saved.
+
+    mode "them": the owner types as themself and the program answers as the saved person (core mode);
+    mode "me": the owner types what the person wrote and the program suggests the owner's reply.
+    Shared by the terminal chat (run_chat) and the web page (webui).
+    """
+
+    def __init__(self, sim: Simulator, mode: str = "them"):
+        self.sim = sim
+        self.mode = check_role(mode)
+        self.transcript: List[LiveTurn] = []
+
+    @property
+    def typing_role(self) -> str:
+        """The side the owner types for."""
+        return "me" if self.mode == "them" else "them"
+
+    def switch_mode(self, mode: Optional[str] = None) -> str:
+        self.mode = check_role(mode or ("me" if self.mode == "them" else "them"))
+        return self.mode
+
+    def clear(self) -> None:
+        self.transcript.clear()
+        self.sim.reset()
+
+    def add_typed(self, bubbles: Sequence[str]) -> None:
+        bubbles = [b.strip() for b in bubbles if b.strip()]
+        if bubbles:
+            self.transcript.append(LiveTurn(self.typing_role, bubbles))
+
+    def drop_last_reply(self) -> bool:
+        """Before /regen: forget the last simulated reply. False if there is nothing to answer."""
+        if self.transcript and self.transcript[-1].role == self.mode:
+            self.transcript.pop()
+        return bool(self.transcript)
+
+    def reply(self, on_bubble: Optional[Callable[[str], None]] = None) -> Tuple[List[str], ChatResult]:
+        bubbles, result = self.sim.reply(self.transcript, self.mode, on_bubble=on_bubble)
+        if bubbles:
+            self.transcript.append(LiveTurn(self.mode, bubbles))
+        return bubbles, result
 
 
 HELP = (
@@ -224,12 +274,11 @@ def run_chat(
 
     input_fn = input_fn or (lambda prompt: input(prompt))      # looked up at call time (tests replace it)
     print_fn = print_fn or (lambda text: print(text, flush=True))
-    check_role(mode)
-    transcript: List[LiveTurn] = []
-    print_fn(f"mode: {describe(mode)}. /help lists the commands. Nothing is sent to anyone; nothing is saved.")
+    conv = Conversation(sim, mode)
+    print_fn(f"mode: {describe(conv.mode)}. /help lists the commands. Nothing is sent to anyone; nothing is saved.")
     while True:
         try:
-            line = input_fn("you> " if mode == "them" else "they wrote> ").strip()
+            line = input_fn("you> " if conv.mode == "them" else "they wrote> ").strip()
         except (EOFError, KeyboardInterrupt):
             print_fn("")
             return 0
@@ -243,12 +292,10 @@ def run_chat(
                 print_fn(HELP)
                 continue
             if cmd == "/mode":
-                mode = "me" if mode == "them" else "them"
-                print_fn(f"mode: {describe(mode)}")
+                print_fn(f"mode: {describe(conv.switch_mode())}")
                 continue
             if cmd == "/clear":
-                transcript.clear()
-                sim.reset()
+                conv.clear()
                 print_fn("conversation cleared")
                 continue
             if cmd == "/timing":
@@ -258,23 +305,19 @@ def run_chat(
             if cmd != "/regen":
                 print_fn(f"unknown command {cmd}; /help lists the commands")
                 continue
-            if transcript and transcript[-1].role == mode:
-                transcript.pop()
-            if not transcript:
+            if not conv.drop_last_reply():
                 print_fn("nothing to answer yet")
                 continue
         else:
-            transcript.append(LiveTurn("me" if mode == "them" else "them", [line]))
-        label = "them" if mode == "them" else "me (suggestion)"
+            conv.add_typed([line])
+        label = "them" if conv.mode == "them" else "me (suggestion)"
         try:
-            bubbles, result = sim.reply(transcript, mode, on_bubble=lambda b: print_fn(f"{label}> {b}"))
+            bubbles, result = conv.reply(on_bubble=lambda b: print_fn(f"{label}> {b}"))
         except OllamaError as exc:
             print_fn(f"error: {exc}")
             print_fn("(type /regen to try again)")
             continue
-        if bubbles:
-            transcript.append(LiveTurn(mode, bubbles))
-        else:
+        if not bubbles:
             print_fn("(no reply; type /regen to try again)")
         if show_timing:
             print_fn(f"  [{result.timing()}]")

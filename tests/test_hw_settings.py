@@ -5,7 +5,8 @@ from pathlib import Path
 
 import _path  # noqa: F401
 from chatsim import hw
-from chatsim.settings import DEFAULTS, SettingsError, load_overrides, load_settings, parse_value, set_value
+from chatsim.settings import (DEFAULTS, SettingsError, load_overrides, load_settings, ollama_keep_alive, parse_value,
+                              set_value)
 
 TIERS = hw.load_tiers()
 
@@ -79,6 +80,18 @@ class SettingsTests(unittest.TestCase):
                 set_value(self.root, key, raw)
         self.assertEqual(parse_value("allow_remote_ollama", "yes"), True)
         self.assertEqual(parse_value("ollama_url", "http://localhost:11434/"), "http://localhost:11434")
+
+    def test_resource_settings(self):
+        set_value(self.root, "cpu_threads", "4")
+        set_value(self.root, "keep_alive", "1h")
+        self.assertEqual(load_settings(self.root)["cpu_threads"], 4)
+        for raw in ("0", "-1", "30s", "10m"):
+            self.assertEqual(parse_value("keep_alive", raw), raw)
+        for key, raw in (("cpu_threads", "-1"), ("cpu_threads", "999"), ("keep_alive", "forever"),
+                         ("keep_alive", "10"), ("keep_alive", "5d")):
+            with self.assertRaises(SettingsError, msg=f"{key}={raw}"):
+                parse_value(key, raw)
+        self.assertEqual((ollama_keep_alive("0"), ollama_keep_alive("-1"), ollama_keep_alive("10m")), (0, -1, "10m"))
 
     def test_another_machine_needs_an_explicit_ok(self):
         with self.assertRaises(SettingsError) as ctx:

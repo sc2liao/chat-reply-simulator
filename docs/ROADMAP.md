@@ -63,7 +63,7 @@ Replies stream bubble by bubble. The manual run (qwen3:8b on a CPU, invented dat
 
 ---
 
-## P4 Retrieval (route A) - DONE in code (2026-12-31); P4-4 model choice waits for the owner
+## P4 Retrieval (route A) - DONE (2026-12-31); the final embedding choice is the owner's run on the real chat
 
 | Task | What |
 |---|---|
@@ -78,9 +78,10 @@ Delivered (2026-12-31): P4-1 to P4-3, and the tools for P4-4: `chatsim eval-gene
 conversations (into `<vault>/persons/<id>/evals/`, then `eval-style` scores them) and `chatsim blind-test PERSON` records the owner's score.
 The index holds every exchange; evaluation runs search only replies before the test cutoff (filtered at search time, a test checks it),
 which is what "never index the test split" was meant to guarantee (D25). Brute-force search in pure Python; `numpy` was not needed.
-**Open (P4-4):** choose the embedding model. It needs the owner's OK to download `qwen3-embedding:0.6b` and `bge-m3` (Q9) and a run on the
-real chat: `chatsim settings embedding_model TAG`, `chatsim index PERSON --rebuild`, `eval-generate` + `eval-style`, `blind-test`; then
-write the winner into `config/tiers.json`. Until then `chat` finds examples by word overlap.
+P4-4 (2026-12-31): with the owner's OK both embedding models were downloaded and compared on invented paraphrases (DESIGN section 6, D31).
+Both are far better than word overlap and close to each other, so the smaller `qwen3-embedding:0.6b` stays the default.
+**For the owner:** the final check on the real chat: `chatsim index PERSON`, `eval-generate` + `eval-style`, `blind-test`; to compare,
+`chatsim settings embedding_model bge-m3`, `chatsim index PERSON --rebuild` and the same runs; keep the better one in `config/tiers.json`.
 
 ---
 
@@ -92,33 +93,44 @@ write the winner into `config/tiers.json`. Until then `chat` finds examples by w
 | P5-2 | `chatsim train PERSON --base <tag> [--from-scratch\|--continue]` as a thin wrapper that calls the external tool and writes `adapters/<base-slug>/vNNNN/` + `manifest.json` (base tag and digest, dataset hash, parameters, date, scores). Heavy dependencies stay outside the core package. |
 | P5-3 | Ollama integration: generate a Modelfile (`FROM <base>`, `ADAPTER <path>`), `ollama create chatsim-<person>-vNNNN`, refuse an adapter whose base tag differs from the PC's model and fall back to route A. |
 | P5-4 | Evaluation gate and versions: compare with the retrieval baseline, `chatsim adapters PERSON` to list, activate and roll back. Retrain policy from DESIGN section 8. |
+| P5-5 | Resource control (D30, DESIGN section 7): training as a background process at low priority; limits (VRAM, CPU threads, batch size) and profiles `light` / `balanced` / `full`; checkpoints with pause, stop and resume; an optional time window; a warning (or a pause) while a chat uses the same GPU. |
+
+Blocked by Q3: which PC has an NVIDIA GPU, and how much VRAM (`setup.bat --check` prints it). The development PC has none.
 
 Acceptance: a smoke test with a tiny model and a tiny invented dataset; documented hardware needs; adapters are git-ignored;
+training can be paused and resumed without losing more than one checkpoint interval; the PC stays usable during a `light` run;
 the docs warn that renting a GPU sends the (redacted) chats to another company and needs the owner's explicit OK.
 
 ---
 
-## P6 Portability
+## P6 Portability - DONE (2026-12-31)
 
 | Task | What |
 |---|---|
-| P6-1 | `src/chatsim/pack.py`, `chatsim pack PERSON --out FILE.cpack` and `chatsim unpack FILE`. Messages and metadata first, then optional index and adapters. Passphrase prompted with `getpass`, never a command-line argument. Standard authenticated encryption (see DESIGN section 9). |
+| P6-1 | `src/chatsim/pack.py`, `chatsim pack PERSON --out FILE.cpack` and `chatsim unpack FILE`. Messages and metadata first, then optional index and adapters. Passphrase prompted with `getpass`, never a command-line argument. Standard authenticated encryption (see DESIGN section 9). **DONE (2026-12-31)**; adapters join the pack in P5. |
 | P6-2 | Per-PC `<vault>/settings.json` and `chatsim settings` (show and change model overrides, Ollama URL). **DONE (2026-12-31).** |
-| P6-3 | `docs/NEW_PC.md`: set up a new PC in ten minutes (Python, clone, Ollama, `doctor`, `unpack`). **DONE (2026-12-31)**; the `unpack` step is added with P6-1. |
+| P6-3 | `docs/NEW_PC.md`: set up a new PC in ten minutes (Python, clone, Ollama, `doctor`, `unpack`). **DONE (2026-12-31)**, including `unpack`. |
+| P6-4 | `chatsim setup` (`setup.bat`, `setup.sh`): check the device, then install what is missing (`.venv` packages, Ollama, models, git hook), asking first (D28, DESIGN section 14). **DONE (2026-12-31).** |
 
-P6-1 is blocked: Python's standard library has no authenticated cipher, so it needs `cryptography` or the `age` tool, and the owner's OK to install it (Q10).
+Delivered (2026-12-31): packs with AES-256-GCM and scrypt from `cryptography` (owner's OK, Q10), installed into `.venv` by `chatsim setup` (D29).
+Tests on invented data: round trip, wrong passphrase, a changed byte, merge without duplicates, index copied only for the same embedding model,
+refusal inside a git folder and in company cloud folders. The passphrase is read with `getpass` only.
 
 Acceptance: round trip on invented data; wrong passphrase fails cleanly; a modified pack is detected; unpacking into a vault that already has the person merges without duplicates; no secrets in logs or shell history.
 
 ---
 
-## P7 UI
+## P7 UI - DONE (2026-12-31): local web page `chatsim ui`
 
-Open decision (AGENTS.md, Q1): Qt desktop app (PySide6, LGPL-3.0, the owner knows Qt) or a local web page (standard library `http.server` + plain HTML/JS, no dependency, same on Windows and Linux).
-Suggested: start with the local web page for the fastest result, keep the core free of UI code so a Qt front end can be added.
+Decided (Q1, D27): a local web page (standard library `http.server` + one HTML file, no dependency, the same on Windows and Linux). The core holds no UI code,
+so a Qt front end could still be added later.
 
 Features: person list with stats; chat window with bubbles and a typing indicator; mode switch (simulate them / suggest mine); import wizard (choose file, detected format, choose "me", report); settings (model tier, Ollama status); delete person.
 Acceptance: UI calls only the core API (no logic in the UI); nothing is sent anywhere but the local Ollama; works with a stub backend in tests.
+
+Delivered (2026-12-31, DESIGN section 15): person list (messages, period, index yes/no), chat window with streamed bubbles and a typing indicator,
+mode switch, "Another reply", "New conversation", status (model, tier, CPU/GPU, Ollama), optional speed line. Tests use the stub Ollama.
+Still in the terminal only: the import wizard (`chatsim import`), settings (`chatsim settings`) and deleting a person (`chatsim remove`); add them to the page when the owner asks.
 
 ---
 
@@ -126,7 +138,7 @@ Acceptance: UI calls only the core API (no logic in the UI); nothing is sent any
 
 | Task | What |
 |---|---|
-| P8-1 | LINE phone export importer. **Needs a small sample from the owner** (a few lines, names and text changed). Reported to be tab-separated and different per language (unverified). |
+| P8-1 | LINE phone export importer. Moved to a later phase by the owner (2026-12-31). **Needs a small sample from the owner** (a few lines, names and text changed). Reported to be tab-separated and different per language (unverified). |
 | P8-2 | LINE PC export in other interface languages (Chinese): needs a sample. |
 | P8-3 | Telegram JSON (`result.json`) and WhatsApp `.txt` importers. |
 | P8-4 | Group chats: more than two participants; "simulate member X" with the others as context; the `import` command drops its exactly-two check. |

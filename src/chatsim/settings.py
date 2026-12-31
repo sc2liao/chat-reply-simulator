@@ -6,8 +6,9 @@ keeps its own model choice and Ollama address.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, Union
 from urllib.parse import urlparse
 
 from .store import StoreError, write_text_file
@@ -28,9 +29,12 @@ SPEC: Dict[str, Tuple[Any, type, str]] = {
     "max_reply_tokens": (120, int, "upper limit for one reply"),
     "live_turns": (8, int, "turns of the live conversation sent to the model"),
     "timeout_s": (300, int, "seconds to wait for Ollama"),
+    "cpu_threads": (0, int, "CPU threads Ollama may use for chatsim: 0 = Ollama decides; fewer keeps the PC responsive"),
+    "keep_alive": ("10m", str, "how long a model stays in memory after use, e.g. 10m or 1h; 0 = free the memory at once"),
 }
 DEFAULTS: Dict[str, Any] = {k: v[0] for k, v in SPEC.items()}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_KEEP_ALIVE_RE = re.compile(r"^(?:0|-1|[1-9]\d{0,3}[smh])$")
 
 
 class SettingsError(StoreError):
@@ -121,7 +125,16 @@ def _check_value(key: str, value: Any) -> Any:
         value = value.rstrip("/")
     if key == "examples_refresh" and value not in ("auto", "turn", "start"):
         raise SettingsError("examples_refresh must be auto, turn or start.")
+    if key == "cpu_threads" and not 0 <= value <= 256:
+        raise SettingsError("cpu_threads must be between 0 (Ollama decides) and 256.")
+    if key == "keep_alive" and not _KEEP_ALIVE_RE.match(value):
+        raise SettingsError("keep_alive must look like 30s, 10m or 1h; 0 frees the memory at once, -1 keeps the model loaded.")
     return value
+
+
+def ollama_keep_alive(value: str) -> Union[str, int]:
+    """The keep_alive value as Ollama expects it: a duration text, or 0 / -1 as numbers."""
+    return int(value) if value in ("0", "-1") else value
 
 
 def check_ollama_url(url: str, allow_remote: bool) -> str:

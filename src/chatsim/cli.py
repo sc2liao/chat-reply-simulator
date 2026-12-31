@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
+import getpass
 import hashlib
 import json
 import random
@@ -22,10 +23,12 @@ from .llm import OllamaError
 from .metrics import style_distance, style_metrics
 from .models import KIND_EMPTY
 from .prompts import ROLES, labels
-from .runtime import EXAMPLE_CONTEXT_TURNS, QUERY_TURNS, RETRIEVAL_MODES, SetupError, index_for, picker_factory, resolve
+from .runtime import QUERY_TURNS, RETRIEVAL_MODES, SetupError, index_for, make_simulator, resolve
 from .settings import DEFAULTS as SETTING_DEFAULTS
 from .settings import SPEC as SETTING_SPEC
-from .settings import load_overrides, set_value, settings_path
+from .settings import load_overrides, load_settings, set_value, settings_path
+from . import hw, pack
+from .setup_pc import PcSetup
 from .simulate import LiveTurn, Simulator, run_chat
 from .stats import compute_stats, format_stats
 from .store import StoreError, Vault, inside_git_worktree, slugify, write_text_file
@@ -207,6 +210,9 @@ def cmd_import(args: argparse.Namespace) -> int:
         print("note: this exact file was imported before")
     print(f"saved: {res['added']} new, {res['duplicates']} already saved; {res['total']} messages in total")
     print(f"vault: {vault.root}")
+    if res["added"]:
+        print(f"next: chatsim index {pid} (better example search; again after each import), "
+              f"then chatsim chat {pid} or chatsim ui")
     return 0
 
 
@@ -439,17 +445,75 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def _passphrase(confirm: bool) -> str:
+    """Typed at a hidden prompt only: a passphrase on the command line would stay in the shell history."""
+    first = getpass.getpass("Passphrase for the pack (not shown): ")
+    if confirm:
+        if len(first) < pack.MIN_PASSPHRASE:
+            raise CliError(f"Use a passphrase of at least {pack.MIN_PASSPHRASE} characters (a few words are easiest to remember).")
+        if getpass.getpass("The same passphrase again: ") != first:
+            raise CliError("The two passphrases differ. Nothing was written.")
+    return first
+
+
+def cmd_pack(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    vault.load_meta(args.person)                       # a clear error before asking for a passphrase
+    out = Path(args.out)
+    pack.check_location(out)
+    if out.exists() and not args.force:
+        raise CliError(f"{out} exists already. Choose another name, or add --force to replace it.")
+    res = pack.make_pack(vault, args.person, out, _passphrase(confirm=True), include_index=not args.no_index,
+                         force=args.force)
+    print(f"packed {res['person']}: {res['messages']} messages" + (", with the embedding index" if res["index"] else "")
+          + f"; {res['bytes']} bytes written to {out}")
+    print("Keep the passphrase safe: without it the pack cannot be opened. Carry the file on a USB drive or a personal "
+          "storage, never in a company cloud folder.")
+    return 0
+
+
+def cmd_unpack(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    model = load_settings(vault.root).get("embedding_model") or hw.load_tiers().get("embedding_model")
+    res = pack.unpack(vault, Path(args.file), _passphrase(confirm=False), person=args.person, embedding_model=model)
+    if res["new"]:
+        print(f"person id: {res['person']} (new person): {res['added']} messages")
+    else:
+        print(f"person id: {res['person']} (adds to the saved person): {res['added']} new, {res['total']} in total")
+    print(f"  {res['index']}")
+    return 0
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    """The local web page. The page shows chat text (for the owner); this console shows only the address."""
+    import webbrowser
+    from .webui import WebUI
+    vault = Vault(args.vault)
+    ui = WebUI(vault, resolve(vault, model=args.model, examples=args.examples), retrieval=args.retrieval, port=args.port)
+    print(f"chatsim ui is running at {ui.url}")
+    print("Keep this window open while you use the page; Ctrl+C stops it. Only this PC can open the page, "
+          "and nothing is sent to anyone.", flush=True)
+    if not args.no_browser:
+        webbrowser.open(ui.url)
+    try:
+        ui.serve_forever()
+    except KeyboardInterrupt:
+        print("stopped")
+    finally:
+        ui.server.server_close()
+    return 0
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    return PcSetup(Vault(args.vault), yes=args.yes, check_only=args.check, model=args.model,
+                   pull_models=not args.no_models, run_tests=not args.skip_tests).run()
+
+
 def _simulator(vault: Vault, person, rt, retrieval: str, before: Optional[str] = None,
                notes: Optional[List[str]] = None, context_turns: int = DEFAULT_CONTEXT_TURNS,
                refresh: Optional[str] = None) -> Simulator:
-    opts = rt.options()
-    return Simulator(
-        person, rt.client, rt.chat_model,
-        picker_factory=picker_factory(vault, person, rt, retrieval, before=before, notes=notes, context_turns=context_turns),
-        examples=rt.examples, temperature=opts["temperature"], max_reply_tokens=opts["max_reply_tokens"],
-        live_turns=opts["live_turns"], example_context_turns=EXAMPLE_CONTEXT_TURNS,
-        refresh=refresh or opts["refresh"],
-    )
+    return make_simulator(vault, person, rt, retrieval, before=before, notes=notes, context_turns=context_turns,
+                          refresh=refresh)
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
@@ -480,7 +544,8 @@ def cmd_index(args: argparse.Namespace) -> int:
         print(f"  embedded {done}/{total}", flush=True)
 
     res = index.build(person, rt.client, rt.embedding_model, roles, labels(person.language()),
-                      query_turns=QUERY_TURNS, rebuild=args.rebuild, progress=progress)
+                      query_turns=QUERY_TURNS, rebuild=args.rebuild, progress=progress,
+                      keep_alive=rt.keep_alive, options=rt.ollama_options())
     info = index.info()
     print(("rebuilt" if res["rebuilt"] or args.rebuild else "updated")
           + f" index for {person.pid} with {rt.embedding_model}: {res['added']} added, {res['kept']} kept, "
@@ -670,6 +735,27 @@ def build_parser() -> argparse.ArgumentParser:
                        help="check hardware, chosen model, Ollama and missing models (installs nothing)")
     p.set_defaults(func=cmd_doctor)
 
+    p = sub.add_parser("pack", parents=[common], help="write a saved person into an encrypted file for another PC")
+    p.add_argument("person")
+    p.add_argument("--out", required=True, help="pack file to write, e.g. E:\\person.cpack (not a git or company cloud folder)")
+    p.add_argument("--no-index", action="store_true", help="leave the embedding index out (it can be rebuilt)")
+    p.add_argument("--force", action="store_true", help="replace an existing file")
+    p.set_defaults(func=cmd_pack)
+
+    p = sub.add_parser("unpack", parents=[common], help="add the person in an encrypted pack file to this PC")
+    p.add_argument("file")
+    p.add_argument("--person", help="save under this id instead of the one in the pack")
+    p.set_defaults(func=cmd_unpack)
+
+    p = sub.add_parser("setup", parents=[common],
+                       help="check this PC and install what chatsim needs (asks before every change)")
+    p.add_argument("--check", action="store_true", help="only check the device and what is missing; change nothing")
+    p.add_argument("--yes", action="store_true", help="answer yes to every question (installs and downloads)")
+    p.add_argument("--model", help="fix this PC's chat model (saved in settings), e.g. qwen3:4b")
+    p.add_argument("--no-models", action="store_true", help="do not download models")
+    p.add_argument("--skip-tests", action="store_true", help="do not run the tests at the end")
+    p.set_defaults(func=cmd_setup)
+
     model = argparse.ArgumentParser(add_help=False)
     model.add_argument("--model", help="chat model tag for this run (default: settings, else the hardware tier)")
     model.add_argument("--examples", type=int, help="example replies per answer (default: settings, else the tier)")
@@ -683,6 +769,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="them = the program answers as the person (default); me = it suggests your reply")
     p.add_argument("--timing", action="store_true", help="show the speed after each reply")
     p.set_defaults(func=cmd_chat)
+
+    p = sub.add_parser("ui", parents=[common, model], help="open the chat page in your browser (local only)")
+    p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
+    p.add_argument("--no-browser", action="store_true", help="only print the address")
+    p.set_defaults(func=cmd_ui)
 
     p = sub.add_parser("index", parents=[common], help="build or update the embedding index of a saved person")
     p.add_argument("person")

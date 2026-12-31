@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chatsim</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --line: #e1e4e8; --text: #1d2125; --muted: #6a737d;
+    --me: #2f6fdf; --me-text: #ffffff; --them: #eceff3; --them-text: #1d2125; --accent: #2f6fdf;
+    --warn: #b42318; --ok: #1a7f37; --suggest: #7a4fd6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15181c; --panel: #1d2126; --line: #2d333b; --text: #e6e8eb; --muted: #9aa4af;
+      --me: #3b7cf0; --them: #2a3038; --them-text: #e6e8eb; --accent: #5b93f5; --warn: #ff7b72; --ok: #56d364;
+      --suggest: #a78bfa;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif; }
+  .app { display: grid; grid-template-columns: 260px 1fr; height: 100%; }
+  .side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .brand { font-weight: 700; font-size: 18px; padding: 16px 16px 4px; }
+  .status { padding: 0 16px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
+  .status.bad { color: var(--warn); }
+  .section { padding: 12px 16px 4px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  #persons { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
+  #persons button { width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 10px; color: var(--text); cursor: pointer; font: inherit; }
+  #persons button:hover { background: var(--bg); }
+  #persons button.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #persons .name { font-weight: 600; display: block; }
+  #persons .meta { color: var(--muted); font-size: 12px; }
+  .hint { padding: 12px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+  .hint code { font-size: 11px; }
+  .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .who { display: flex; flex-direction: column; min-width: 0; }
+  #who { font-weight: 600; }
+  #notes { color: var(--muted); font-size: 12px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  button.btn { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+  button.btn:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 13px; padding: 6px 12px; border: 0; background: var(--panel); color: var(--text); cursor: pointer; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .timing { font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .log { flex: 1; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .empty { margin: auto; color: var(--muted); text-align: center; max-width: 420px; }
+  .group { display: flex; flex-direction: column; gap: 4px; max-width: min(70%, 560px); }
+  .group.me { align-self: flex-end; align-items: flex-end; }
+  .group.them { align-self: flex-start; align-items: flex-start; }
+  .label { font-size: 12px; color: var(--muted); padding: 0 4px; }
+  .label.suggest { color: var(--suggest); font-weight: 600; }
+  .bubble { padding: 8px 12px; border-radius: 16px; white-space: pre-wrap; word-break: break-word; }
+  .me .bubble { background: var(--me); color: var(--me-text); border-bottom-right-radius: 4px; }
+  .them .bubble { background: var(--them); color: var(--them-text); border-bottom-left-radius: 4px; }
+  .group.suggest .bubble { background: transparent; color: var(--text); border: 1.5px dashed var(--suggest); }
+  .speed { font-size: 11px; color: var(--muted); padding: 0 4px; }
+  .typing .bubble { color: var(--muted); letter-spacing: 2px; }
+  .error { align-self: center; color: var(--warn); font-size: 13px; max-width: 80%; text-align: center; }
+  .composer { display: flex; gap: 8px; padding: 12px 16px; background: var(--panel); border-top: 1px solid var(--line); }
+  #input { flex: 1; resize: none; font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); max-height: 160px; }
+  #input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+  #send { font: inherit; padding: 0 18px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  @media (max-width: 720px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    .side { max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    .group { max-width: 88%; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">chatsim</div>
+    <div class="status" id="status">connecting…</div>
+    <div class="section">People</div>
+    <ul id="persons"></ul>
+    <div class="hint">Add a person: <code>chatsim import FILE --me "YOUR NAME"</code><br>
+      Nothing here is sent to anyone, and conversations are not saved.</div>
+  </aside>
+  <main class="main">
+    <header class="top">
+      <div class="who"><span id="who">Choose a person</span><span id="notes"></span></div>
+      <div class="controls">
+        <div class="seg" role="group" aria-label="mode">
+          <button id="mode-them" class="on" title="You type as yourself; the program answers as the person">Simulate them</button>
+          <button id="mode-me" title="You type what the person wrote; the program suggests your reply">Suggest my reply</button>
+        </div>
+        <button class="btn" id="regen" disabled title="Another reply to the last message">Another reply</button>
+        <button class="btn" id="clear" disabled title="Start a new conversation">New conversation</button>
+        <label class="timing"><input type="checkbox" id="timing"> speed</label>
+      </div>
+    </header>
+    <section class="log" id="log" aria-live="polite">
+      <div class="empty">Choose a person on the left, then type a message.<br>
+        <b>Simulate them</b>: you write as yourself and the program answers the way they would.<br>
+        <b>Suggest my reply</b>: you paste what they wrote and the program suggests how you would answer.</div>
+    </section>
+    <footer class="composer">
+      <textarea id="input" rows="1" disabled placeholder="Choose a person first"></textarea>
+      <button id="send" disabled>Send</button>
+    </footer>
+  </main>
+</div>
+<script nonce="{{NONCE}}">
+"use strict";
+(function () {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("token")) {
+    sessionStorage.setItem("chatsim-token", hash.get("token"));
+    history.replaceState(null, "", "/");              // keep the token out of the address bar
+  }
+  const token = sessionStorage.getItem("chatsim-token") || "";
+  const $ = (id) => document.getElementById(id);
+  const log = $("log"), input = $("input"), send = $("send");
+  let session = null, mode = "them", labels = {me: "Me", them: "Them"}, name = "", busy = false;
+
+  function headers() { return {"Content-Type": "application/json", "X-Chatsim-Token": token}; }
+
+  async function api(path, body) {
+    const res = await fetch(path, body === undefined ? {headers: headers()} :
+      {method: "POST", headers: headers(), body: JSON.stringify(body)});
+    const data = await res.json().catch(() => ({error: "No answer from chatsim (is it still running?)"}));
+    if (!res.ok) throw new Error(data.error || ("error " + res.status));
+    return data;
+  }
+
+  async function stream(path, body, onItem) {
+    const res = await fetch(path, {method: "POST", headers: headers(), body: JSON.stringify(body)});
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || ("error " + res.status));
+    }
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (line) onItem(JSON.parse(line));
+      }
+    }
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;      // never innerHTML: chat text stays text
+    return node;
+  }
+
+  function scroll() { log.scrollTop = log.scrollHeight; }
+
+  function clearLog(message) {
+    log.replaceChildren();
+    if (message) log.append(el("div", "empty", message));
+  }
+
+  function group(side, label, suggest) {
+    const empty = log.querySelector(".empty");
+    if (empty) empty.remove();
+    const g = el("div", "group " + side + (suggest ? " suggest" : ""));
+    g.append(el("div", "label" + (suggest ? " suggest" : ""), label));
+    log.append(g);
+    scroll();
+    return g;
+  }
+
+  function addBubble(g, text) { g.append(el("div", "bubble", text)); scroll(); }
+
+  function showError(text) { log.append(el("div", "error", text)); scroll(); }
+
+  function sideOf(role) { return role === "me" ? "me" : "them"; }
+
+  function labelOf(role, typed) {
+    if (role === "me") return typed ? "You" : "Suggested reply (you send it yourself)";
+    return name || labels.them;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    for (const b of [send, $("regen"), $("clear"), $("mode-them"), $("mode-me")]) b.disabled = value || !session;
+    input.disabled = !session;
+  }
+
+  function setMode(value) {
+    mode = value;
+    $("mode-them").classList.toggle("on", mode === "them");
+    $("mode-me").classList.toggle("on", mode === "me");
+    input.placeholder = !session ? "Choose a person first" :
+      (mode === "them" ? "Write as yourself. Enter sends, Shift+Enter starts a new bubble." :
+                         "Paste what " + (name || "they") + " wrote. Enter sends, Shift+Enter starts a new bubble.");
+  }
+
+  async function loadState() {
+    try {
+      const st = await api("/api/state");
+      const status = $("status");
+      status.textContent = st.chat_model + " · tier " + st.tier + (st.gpu ? " · GPU" : " · CPU") +
+        (st.ollama.ok ? " · Ollama " + st.ollama.version : "");
+      status.classList.toggle("bad", !st.ollama.ok);
+      if (!st.ollama.ok) status.textContent += "\n" + st.ollama.error;
+      const list = $("persons");
+      list.replaceChildren();
+      if (!st.persons.length) list.append(el("li", "meta", "No saved people yet."));
+      for (const p of st.persons) {
+        const b = el("button");
+        b.dataset.id = p.id;
+        b.append(el("span", "name", p.name),
+                 el("span", "meta", p.messages + " messages · " + p.first + " – " + p.last + (p.index ? " · index" : "")));
+        b.addEventListener("click", () => choose(p.id, b));
+        const li = el("li");
+        li.append(b);
+        list.append(li);
+      }
+    } catch (e) {
+      $("status").textContent = e.message;
+      $("status").classList.add("bad");
+    }
+  }
+
+  async function choose(id, button) {
+    if (busy) return;
+    document.querySelectorAll("#persons button").forEach((b) => b.classList.toggle("on", b === button));
+    clearLog("Starting…");
+    try {
+      const s = await api("/api/session", {person: id, mode});
+      session = s.session; labels = s.labels; name = s.name;
+      $("who").textContent = s.name;
+      $("notes").textContent = describeNotes(s);
+      clearLog("Say something to " + s.name + ".");
+      setMode(s.mode);
+      setBusy(false);
+      input.focus();
+    } catch (e) {
+      session = null;
+      clearLog();
+      showError(e.message);
+      setBusy(false);
+    }
+  }
+
+  function describeNotes(s) {
+    const how = s.refresh === "turn" ? "chosen for every message" : "kept for the conversation";
+    return s.examples + " example replies, " + how + ". " + (s.notes || []).join(" · ");
+  }
+
+  async function reply(path, body) {
+    setBusy(true);
+    const suggest = mode === "me";
+    const g = group(sideOf(mode), labelOf(mode, false), suggest);
+    const typing = el("div", "bubble", "…");
+    g.classList.add("typing");
+    g.append(typing);
+    let count = 0;
+    try {
+      await stream(path, body, (item) => {
+        if (item.bubble !== undefined) {
+          if (!count) { typing.remove(); g.classList.remove("typing"); }
+          count++;
+          addBubble(g, item.bubble);
+        } else if (item.error) {
+          throw new Error(item.error);
+        } else if (item.done) {
+          if (!count) { g.remove(); showError("No reply this time. Try “Another reply”."); }
+          else if ($("timing").checked) g.append(el("div", "speed", item.timing));
+        }
+      });
+    } catch (e) {
+      if (!count) g.remove();
+      showError(e.message);
+    } finally {
+      setBusy(false);
+      input.focus();
+    }
+  }
+
+  function sendTyped() {
+    const text = input.value.trim();
+    if (!text || !session || busy) return;
+    const typedRole = mode === "them" ? "me" : "them";
+    const g = group(sideOf(typedRole), labelOf(typedRole, true), false);
+    for (const line of text.split("\n")) if (line.trim()) addBubble(g, line.trim());
+    input.value = "";
+    input.style.height = "";
+    reply("/api/send", {session, text});
+  }
+
+  send.addEventListener("click", sendTyped);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendTyped(); }
+  });
+  input.addEventListener("input", () => { input.style.height = ""; input.style.height = Math.min(input.scrollHeight, 160) + "px"; });
+  $("regen").addEventListener("click", () => {
+    if (!session || busy) return;
+    const groups = log.querySelectorAll(".group");
+    const last = groups[groups.length - 1];
+    if (last && last.classList.contains(sideOf(mode)) && last.querySelector(".label").textContent === labelOf(mode, false)) last.remove();
+    reply("/api/regen", {session});
+  });
+  $("clear").addEventListener("click", async () => {
+    if (!session || busy) return;
+    try { await api("/api/clear", {session}); clearLog("New conversation. Say something to " + name + "."); }
+    catch (e) { showError(e.message); }
+  });
+  for (const value of ["them", "me"]) {
+    $("mode-" + value).addEventListener("click", async () => {
+      if (busy || value === mode) return;
+      if (!session) { setMode(value); return; }
+      try { const r = await api("/api/mode", {session, mode: value}); setMode(r.mode); }
+      catch (e) { showError(e.message); }
+    });
+  }
+  if (!token) {
+    $("status").textContent = "Open the address that `chatsim ui` printed (it contains a key).";
+    $("status").classList.add("bad");
+  } else {
+    loadState();
+  }
+})();
+</script>
+</body>
+</html>

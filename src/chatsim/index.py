@@ -19,7 +19,7 @@ import operator
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from .dataset import Person, build_exchanges, turn_text
 from .llm import OllamaClient, OllamaError
@@ -89,6 +89,8 @@ class EmbeddingIndex:
         batch_size: int = 32,
         rebuild: bool = False,
         progress: Optional[Callable[[int, int], None]] = None,
+        keep_alive: Union[str, int] = "5m",
+        options: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, int]:
         """Bring the index up to date for `roles`. Returns {"added", "kept", "removed", "rebuilt"}."""
         settings = {"format": FORMAT, "model": model, "query_turns": str(query_turns),
@@ -125,7 +127,7 @@ class EmbeddingIndex:
             vectors: Dict[str, bytes] = {}
             for start in range(0, len(texts), batch_size):
                 batch = texts[start:start + batch_size]
-                for text, vec in zip(batch, client.embed(model, batch, keep_alive="5m")):
+                for text, vec in zip(batch, client.embed(model, batch, keep_alive=keep_alive, options=options)):
                     if dim and len(vec) != dim:
                         raise OllamaError(f"The embedding size changed ({len(vec)} instead of {dim}); run index --rebuild.")
                     if not dim:
@@ -158,14 +160,17 @@ class EmbeddingSearch:
     """Scorer for retrieve.ExamplePicker: cosine similarity between the query and each exchange's context."""
 
     def __init__(self, index: EmbeddingIndex, client: OllamaClient, model: str, role: str,
-                 exchanges: Sequence[Exchange], texts: Sequence[str]):
+                 exchanges: Sequence[Exchange], texts: Sequence[str],
+                 keep_alive: Union[str, int] = "10m", options: Optional[Dict[str, Any]] = None):
         self.client = client
         self.model = model
+        self.keep_alive = keep_alive
+        self.options = options
         ids = [exchange_id(role, t, ex) for ex, t in zip(exchanges, texts)]
         stored = index.vectors(ids)
         self.vectors: List[Optional[array.array]] = [stored.get(i) for i in ids]
         self.missing = sum(1 for v in self.vectors if v is None)
 
     def scores(self, query: str) -> List[float]:
-        q = normalize(self.client.embed(self.model, [query], keep_alive="10m")[0])
+        q = normalize(self.client.embed(self.model, [query], keep_alive=self.keep_alive, options=self.options)[0])
         return [_dot(q, v) if v is not None and len(v) == len(q) else -1.0 for v in self.vectors]

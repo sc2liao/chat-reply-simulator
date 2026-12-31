@@ -121,6 +121,13 @@ class Vault:
             raise StoreError("Refusing a path outside the person's folder.")
         return path
 
+    def ensure_person_dir(self, pid: str) -> Path:
+        """Create the vault, persons and person folders (owner-only where supported); returns the person folder."""
+        pdir = self.person_dir(pid)
+        for d in (self.root, self.persons_dir, pdir):
+            _private_dir(d)
+        return pdir
+
     def write_person_file(self, pid: str, parts: Sequence[str], data: str) -> Path:
         """Write a file inside a saved person's folder (folders created as needed); returns its path."""
         path = self.person_path(pid, *parts)

@@ -15,7 +15,7 @@ import socket
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Union
 
 THINK_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
@@ -171,13 +171,13 @@ class OllamaClient:
         model: str,
         messages: Sequence[Dict[str, str]],
         options: Optional[Dict[str, Any]] = None,
-        keep_alive: Optional[str] = None,
+        keep_alive: Union[str, int, None] = None,
         on_text: Optional[Callable[[str], None]] = None,
     ) -> ChatResult:
         """One chat completion. With `on_text`, the reply is streamed and passed on piece by piece."""
         body: Dict[str, Any] = {"model": model, "messages": list(messages), "think": False,
                                 "stream": on_text is not None, "options": dict(options or {})}
-        if keep_alive:
+        if keep_alive is not None:
             body["keep_alive"] = keep_alive
         if on_text is None:
             final = self._post_json("/api/chat", body, model)
@@ -208,13 +208,16 @@ class OllamaClient:
             done_reason=str(final.get("done_reason") or ""),
         )
 
-    def embed(self, model: str, inputs: Sequence[str], keep_alive: Optional[str] = None) -> List[List[float]]:
+    def embed(self, model: str, inputs: Sequence[str], keep_alive: Union[str, int, None] = None,
+              options: Optional[Dict[str, Any]] = None) -> List[List[float]]:
         """One vector per input text."""
         if not inputs:
             return []
         body: Dict[str, Any] = {"model": model, "input": list(inputs)}
-        if keep_alive:
+        if keep_alive is not None:
             body["keep_alive"] = keep_alive
+        if options:
+            body["options"] = dict(options)
         vectors = self._post_json("/api/embed", body, model).get("embeddings") or []
         if len(vectors) != len(inputs):
             raise OllamaError(f"Ollama returned {len(vectors)} embeddings for {len(inputs)} texts.")

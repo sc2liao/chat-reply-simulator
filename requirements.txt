@@ -1,0 +1,4 @@
+# Optional features of chatsim. `chatsim setup` (setup.bat) installs them into .venv inside the code folder;
+# the system Python is not changed. The core (import, chat, index, evaluation, web UI) needs only the standard library.
+# Exact versions: check the license of a new version before changing a pin (AGENTS.md, section 8).
+cryptography==51.0.1    # encrypted person packs (P6-1). Apache-2.0 OR BSD-3-Clause; pulls in cffi (MIT-0) and pycparser (BSD-3-Clause)

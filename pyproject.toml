@@ -8,10 +8,16 @@ version = "0.1.0"
 description = "Chat-reply simulator: import chat exports, save people, simulate their replies with a local model."
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []   # standard library only until a phase needs more (AGENTS.md, rule 4)
+dependencies = []   # the core needs only the standard library (AGENTS.md, rule 4)
+
+[project.optional-dependencies]
+packs = ["cryptography==51.0.1"]   # encrypted person packs; chatsim setup installs requirements.txt into .venv
 
 [project.scripts]
 chatsim = "chatsim.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+chatsim = ["ui/*.html"]

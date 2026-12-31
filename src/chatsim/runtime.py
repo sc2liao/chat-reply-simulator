@@ -15,7 +15,8 @@ from .index import EmbeddingIndex, EmbeddingSearch
 from .llm import OllamaClient, OllamaError
 from .prompts import labels
 from .retrieve import ExamplePicker
-from .settings import load_settings
+from .simulate import Simulator
+from .settings import load_settings, ollama_keep_alive
 from .store import Vault
 
 RETRIEVAL_MODES = ("auto", "embedding", "lexical", "none")
@@ -39,7 +40,16 @@ class Runtime:
 
     def options(self) -> Dict[str, Any]:
         return {"temperature": self.settings["temperature"], "max_reply_tokens": self.settings["max_reply_tokens"],
-                "live_turns": self.settings["live_turns"], "refresh": self.refresh}
+                "live_turns": self.settings["live_turns"], "refresh": self.refresh,
+                "keep_alive": self.keep_alive, "cpu_threads": self.settings["cpu_threads"]}
+
+    @property
+    def keep_alive(self):
+        return ollama_keep_alive(self.settings["keep_alive"])
+
+    def ollama_options(self) -> Dict[str, Any]:
+        """Options for embedding calls (the chat options are set by simulate.Simulator)."""
+        return {"num_thread": self.settings["cpu_threads"]} if self.settings["cpu_threads"] else {}
 
     @property
     def refresh(self) -> str:
@@ -74,6 +84,27 @@ def resolve(
         embedding_model=settings.get("embedding_model") or tiers.get("embedding_model", "qwen3-embedding:0.6b"),
         examples=int(n if n is not None else tier.get("examples", 6)),
         client=OllamaClient(settings["ollama_url"], timeout=settings["timeout_s"]),
+    )
+
+
+def make_simulator(
+    vault: Vault,
+    person: Person,
+    rt: Runtime,
+    retrieval: str = "auto",
+    before: Optional[str] = None,
+    notes: Optional[List[str]] = None,
+    context_turns: int = 4,
+    refresh: Optional[str] = None,
+) -> Simulator:
+    """A Simulator with this PC's settings; `notes` collects which search each role uses (shown to the owner)."""
+    opts = rt.options()
+    return Simulator(
+        person, rt.client, rt.chat_model,
+        picker_factory=picker_factory(vault, person, rt, retrieval, before=before, notes=notes, context_turns=context_turns),
+        examples=rt.examples, temperature=opts["temperature"], max_reply_tokens=opts["max_reply_tokens"],
+        live_turns=opts["live_turns"], example_context_turns=EXAMPLE_CONTEXT_TURNS,
+        refresh=refresh or opts["refresh"], keep_alive=opts["keep_alive"], cpu_threads=opts["cpu_threads"],
     )
 
 
@@ -131,7 +162,8 @@ def picker_factory(
             else:
                 picker = ExamplePicker(
                     person, exchanges, labs, query_turns=int(info.get("query_turns") or QUERY_TURNS),
-                    scorer_factory=lambda ex, texts: EmbeddingSearch(index, rt.client, rt.embedding_model, role, ex, texts),
+                    scorer_factory=lambda ex, texts: EmbeddingSearch(index, rt.client, rt.embedding_model, role, ex, texts,
+                                                                     keep_alive=rt.keep_alive, options=rt.ollama_options()),
                     before=before, name="embedding",
                 )
                 missing = getattr(picker.scorer, "missing", 0)
