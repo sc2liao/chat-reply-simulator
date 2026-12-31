@@ -5,7 +5,8 @@ Reads a chat export, saves the other person, and simulates how they would reply,
 simulated chat (desktop window, web page and terminal), changing the model while it runs, example search, evaluation, per-PC settings and
 encrypted packs to move people to another PC work.
 Fine-tuning comes next (see `docs/ROADMAP.md`; the plan is in `docs/TRAINING.md`).
-Developers and other agents: start with `AGENTS.md`. Setting up another PC: `docs/NEW_PC.md`.
+Developers and other agents: start with `AGENTS.md`. Setting up another PC: `docs/NEW_PC.md`. Questions: `docs/FAQ.md`.
+How the data moves from an export to a reply, with every file's format: `docs/DATA_FLOW.md`.
 
 ## Quick start (Windows)
 

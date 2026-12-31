@@ -3,7 +3,7 @@
 Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`), P7 (local web page, desktop window with
 model management), P8-1 (LINE phone importer) and P8-4 (group chats, section 18) are implemented and tested.
 P5 (fine-tuning; toolchain and recipe in `docs/TRAINING.md`) is design only; the rest of P8 is described in `docs/ROADMAP.md`.
-Keep this file true. When a decision changes, edit it here and add a line to the decision log in `AGENTS.md`.
+How data moves from an export to a reply, with every file's format: `docs/DATA_FLOW.md`. Keep this file true. When a decision changes, edit it here and add a line to the decision log in `AGENTS.md`.
 
 ## 1. What the program does
 

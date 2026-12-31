@@ -1,0 +1,134 @@
+# Questions and answers
+
+Part 1 is for the owner (using chatsim). Part 2 is for developers and agents (changing chatsim). How the data moves, with every file
+format: `docs/DATA_FLOW.md`. Rules and decisions: `AGENTS.md`.
+
+## Part 1: using chatsim
+
+**How do I start on a new PC?**
+Get the code (`git clone https://github.com/sc2liao/chat-reply-simulator`), double-click `setup.bat`, then `chatsim-gui.bat`.
+`setup.bat` checks the PC and asks before it installs anything (a private Python environment `.venv`, Ollama, the models).
+More: `README.md` and `docs/NEW_PC.md`.
+
+**Phone export or PC export?**
+The phone export usually holds the whole history; the PC export holds only what was loaded on screen (scroll up first). Use one kind per person:
+a person saved from a PC export does not take a phone export (decision D36). To switch, import the phone export as a new person
+(`--person NEW_ID`), compare the two with `chatsim stats`, and remove the old one.
+
+**How do I add newer messages later?**
+Export the chat again and import it into the same person. Only new messages are added; the rest is recognised as already saved.
+Then run Build index (window) or `chatsim index PERSON` again.
+
+**How do I import a group chat?**
+In the window, choose the file: "A group chat" is ticked by itself when more than two people wrote. Type an id for the group (for example
+`family`) unless the phone export already names it. In a terminal: `chatsim.bat import FILE --me "YOUR NAME" --group --person family`.
+Then choose the member to simulate in the box next to the title, or `chatsim.bat chat family --as NAME` (or `--as 2`; `chatsim.bat members family`
+lists the numbers).
+
+**Where is my data? Is anything sent to the internet?**
+In the vault: `%LOCALAPPDATA%\chatsim` (`chatsim where` prints it; the window: File > Open the data folder). Nothing is sent anywhere: chatsim talks
+only to Ollama on this PC. The internet is used only to download Ollama and models, and only after you say yes. chatsim never sends a message
+in LINE for you: you copy a reply and send it yourself.
+
+**The replies do not sound like the person. What helps?**
+1. Build the index (Build index / `chatsim index PERSON`): examples are then found by meaning, not only by shared words.
+2. More examples per reply (Settings > Example replies per answer; slower on a CPU), or a bigger chat model (Models…).
+3. Import more of the history.
+4. Measure instead of guessing: `chatsim eval-generate PERSON`, then `chatsim eval-style PERSON --candidates FILE` (style numbers), and
+   `chatsim blind-test PERSON` (can you tell real from generated?). Compare models and settings this way.
+5. Fine-tuning (P5) is the next step, once a PC with an NVIDIA GPU is chosen (question Q3).
+
+**The replies are slow. What helps?**
+The first reply loads the model (10-30 s on a CPU); later replies take a few seconds. A PC with an NVIDIA GPU is much faster. On a CPU:
+a smaller chat model (Models…), fewer examples, keep "When to pick examples" on automatic (examples are kept for the whole conversation, so
+Ollama does not re-read them), and a longer "Keep the model in memory" (`keep_alive`). If the PC feels slow while chatsim writes, lower
+"CPU threads" (Settings).
+
+**What do "Simulate them" and "Suggest my reply" mean?**
+"Simulate them": you type as yourself, chatsim answers as the person. "Suggest my reply": you type or paste what they wrote, chatsim suggests
+an answer in your own style.
+
+**How do I move a person to another PC?**
+File > Export person to a pack… (or `chatsim pack PERSON --out E:\person.cpack`) on this PC, carry the file on a USB drive, then
+File > Import a person pack… (`chatsim unpack FILE`) on the other PC. The pack is encrypted with your passphrase; without it the file cannot be opened. Do not put packs
+in a company cloud folder (OneDrive, SharePoint).
+
+**How do I delete a person, or remove chatsim?**
+A person: select it and click Remove… (`chatsim remove PERSON --yes`). chatsim: `uninstall.bat` removes chatsim's models and `.venv`
+and asks before each step; your saved people stay unless you add `--data`. Ollama stays unless you add `--ollama`.
+
+**An import stops. What do the messages mean?**
+* "may be cut at a space": a name has a space; give both full names: `--names "Name One,Name Two"`.
+* "looks like a different chat": the file shares the saved period but almost none of the saved messages. Another chat with someone of the
+  same name: `--person NEW_ID`. The same chat after all: `--merge`.
+* "Found N participants": more than two people wrote. A group: `--group`. Not a group: a name was read wrongly; use `--names`.
+* "saved with parser ..." or "redaction ...": the person was saved by an older chatsim that read files differently. Remove the person and
+  import the export files again (keep your original exports).
+
+## Part 2: changing chatsim (developers and agents)
+
+**Where do I start?**
+`AGENTS.md` (5 minutes: rules, status board, commands, contracts, decisions, handoff log), then `docs/DESIGN.md`, the task in
+`docs/ROADMAP.md`, and `docs/DATA_FLOW.md` for the files. Claim a task in the status board first; finish by updating the status board,
+the decision log and the handoff log.
+
+**How do I run the tests? Which Python?**
+`python -m unittest discover -s tests -v` from the repository root. Python 3.10 or newer, standard library only. The pack tests need
+`cryptography` and are skipped with the system Python; run them with `.venv\Scripts\python -m unittest discover -s tests` after `setup`.
+`tests/test_hygiene.py` (also the git pre-commit hook) checks that no private data is in the repository.
+
+**How do I test without Ollama, and without real chats?**
+`tests/stub_ollama.StubOllama` is a fake Ollama server (chat, embed, tags, pull, delete, ps); point `ollama_url` at it. Chat data comes from
+`tests/samples.py` (invented). For a manual check with the real Ollama, write a sample to a temporary folder and use `--vault TEMP\vault`.
+Never run `chat`, `gui`, `ui`, `blind-test` or `eval-generate` on the owner's real vault (rule 1).
+
+**What must never be in the repository or in my output?**
+Exports, vault files, packs, datasets, indexes, adapters, keys; real names, quotes, numbers and statistics from a real chat (rule 1).
+The owner's work e-mail never goes into commits: commits use `sc2liao` with the GitHub noreply address (D17).
+
+**How do I check a real export without seeing private text?**
+You do not: the owner runs `chatsim sniff FILE` and `chatsim import FILE --me NAME --dry-run`, which print counts and names only, and
+shares what they choose (question Q7).
+
+**How do I add an importer (another chat app)?**
+1. `src/chatsim/importers/<app>.py`: a class with `name`, `version`, `sniff(text) -> float`, `parse(text, names=None) -> ParseResult`
+   (contract: `importers/base.py`). Skip and count notices nobody typed; keep `kind` values from `models.KINDS`.
+2. Register it in `importers/__init__.py`.
+3. Invented samples in `tests/samples.py`, tests in `tests/test_<app>.py` (sniff does not take the other formats; parse; import).
+4. A format document in `docs/` and a line in the roadmap and the status board.
+
+**I changed how messages are read or redacted. What else?**
+Bump the importer's `version` or `clean.REDACTION_VERSION` (rule 8). The stored text and timestamps are part of the message key, so the
+store refuses to mix versions; the owner must remove the person and import again. Say so in the handoff log and the README.
+
+**I changed a system prompt. What else?**
+Datasets and the runtime share `prompts.py` (D22). A model fine-tuned on the old prompt expects the old prompt: once P5 exists, record a
+prompt version in the adapter manifest and keep old prompts available for old adapters.
+
+**How do I add a setting?**
+`settings.SPEC` (default, type, help text; `settings.DEFAULTS` follows from it); if the window should show it, `app.SETTING_LABELS`;
+document it in DESIGN section 2 (Settings). Settings are per PC and never packed.
+
+**How do group chats work in the code?**
+`dataset.Person` has `is_group`, `members`, `choose(member)`, and speaker keys (`key_of`: `me`, `them`, `m<N>`). Prompts, the index and
+examples use the keys; labels (`speaker_labels`) turn them into names for the model. Files, stats and logs use member numbers. DESIGN section 18.
+
+**Why no packages in the core? Why Tkinter and not Qt?**
+The core is standard library only (D9) so it runs on managed PCs with nothing to install and is easy to review. Optional features use pinned
+packages in `.venv`; each package goes into the dependency register first (rule 4: prefer MIT, BSD, Apache-2.0; ask before copyleft).
+PySide6 is LGPL, Tkinter ships with Python (D32).
+
+**The shell prints Chinese as errors (`UnicodeEncodeError: 'charmap'`).**
+The Windows console uses cp1252. Set `PYTHONIOENCODING=utf-8` (not with `python -I`, which ignores it; there call
+`sys.stdout.reconfigure(encoding="utf-8")`). chatsim's own commands set UTF-8 themselves.
+
+**`setup.bat` is "not recognized" in an agent's shell.**
+Some agent shells set `NoDefaultCurrentDirectoryInExePath=1`; run `.\setup.bat`. A double-click or a normal console is not affected.
+
+**A file or program vanished, or Windows blocked it.**
+Stop. Do not rebuild it, try variants or work around it. Look only (read-only), then tell the owner what happened (command, path, error, time)
+so they can ask IT. Never build packed EXE files or encoded scripts (rule 5).
+
+**What is blocked, and why?**
+P5 fine-tuning waits for Q3 (a PC with an NVIDIA GPU; this PC has none). P8-2 (Chinese LINE PC export) needs a sample. P8-6 (Linux) needs a
+Linux PC or WSL (new software: ask first). Group notices in real exports need a sample (Q2).

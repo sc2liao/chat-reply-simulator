@@ -3,7 +3,8 @@
 You are joining a personal project, **chatsim**: a program that reads a chat export with one person, saves that person,
 and later simulates how they would reply, using a local AI model. Read this file first (5 minutes), pick a task from the
 status board, and finish by updating this file. Details: `docs/DESIGN.md` (architecture), `docs/ROADMAP.md` (tasks),
-`docs/LINE_PC_FORMAT.md` (input format).
+`docs/DATA_FLOW.md` (every step from an export to a reply and to fine-tuning, with each file's format), `docs/FAQ.md` (questions of the
+owner and of developers), `docs/LINE_PC_FORMAT.md` and `docs/LINE_PHONE_FORMAT.md` (input formats).
 
 ## 1. Goal
 
@@ -59,6 +60,8 @@ chatsim-gui.bat         open the desktop window (double-click; pythonw, so no co
 .githooks/pre-commit    runs tests/test_hygiene.py before each commit (enable once per clone, section 5)
 config/tiers.json       hardware -> model table (shared default, in git)
 docs/DESIGN.md          architecture and design decisions
+docs/DATA_FLOW.md       the data from an export to a reply and to fine-tuning: commands, code, files and their formats, with examples
+docs/FAQ.md             questions and answers for the owner (using chatsim) and for developers and agents (changing it)
 docs/ROADMAP.md         phases and tasks with acceptance criteria
 docs/LINE_PC_FORMAT.md  observed LINE PC export format
 docs/LINE_PHONE_FORMAT.md observed LINE phone export format (P8-1, importers/line_phone.py)
