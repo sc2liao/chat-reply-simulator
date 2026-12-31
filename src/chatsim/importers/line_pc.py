@@ -6,6 +6,9 @@ Observed format (details and caveats in docs/LINE_PC_FORMAT.md):
     09:00 Name message text       HH:MM, one space, sender name, one space, text
     next line of the same msg     multi-line messages continue on plain lines
     09:12 Message unsent.         system line without a sender
+    09:13 Name unsent a message.  a LINE notice under a name (skipped, like the line above)
+    09:20 Name 12:34              the duration of a call that took place (kind call)
+    09:21 Name notes.pdf          a file, shown as its bare name (kind file)
 
 Because the sender is separated from the text by a single space, names are
 learned from the file itself (or given with --names) instead of guessed per line.
@@ -16,9 +19,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 from datetime import date
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from ..models import KIND_CALL, KIND_EMPTY, KIND_PHOTO, KIND_STICKER, KIND_TEXT, KIND_VIDEO, Message
+from ..models import KIND_CALL, KIND_EMPTY, KIND_FILE, KIND_PHOTO, KIND_STICKER, KIND_TEXT, KIND_VIDEO, Message
 from .base import ImporterError, ParseResult
 
 DATE_RE = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:[ \t]+(\S+))?[ \t]*$")
@@ -26,6 +29,28 @@ TIMED_RE = re.compile(r"^(\d{1,2}):(\d{2}) (.*)$")
 TAB_TIMED_RE = re.compile(r"^\d{1,2}:\d{2}\t")   # looks like the (unverified) mobile format
 
 SYSTEM_LINES = frozenset({"Message unsent."})
+
+# LINE notices that appear under a sender's name although nobody typed them. They are
+# skipped and counted by type, like SYSTEM_LINES. Checked on the whole message body.
+EVENT_FULL = (
+    ("unsent", re.compile(r"unsent a message\.")),
+    ("gift", re.compile(r"Gifted you .{1,60}")),
+    ("announcement", re.compile(r"(?:.{1,60} )?made an <u>announcement</u>\.?")),
+)
+# LINE Pay transfer notices: Chinese system text with an amount ("...NT$500的轉帳", "轉帳給您").
+# Searched anywhere in the body; a person typing "我轉帳給你" is not matched.
+EVENT_SEARCH = (
+    ("transfer", re.compile(r"NT\$ ?[\d,]+(?:\.\d+)?的轉帳|轉帳給您|轉帳失敗")),
+)
+
+# A call that took place shows only its duration as the whole message: "12:34" or "1:02:03".
+# (A message that is only a typed time, "10:30", is read as a call too; rare, and it costs one message.)
+CALL_DURATION_RE = re.compile(r"\d{1,2}:\d{2}(?::\d{2})?")
+# A file shows as its bare name: one line, no slash, a common extension.
+FILE_RE = re.compile(
+    r"[^\s/\\][^/\\\n]{0,150}\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|md|zip|rar|7z|jpe?g|png|gif|heic|mp4|mov|m4a|mp3|wav|apk)",
+    re.IGNORECASE,
+)
 
 # Whole-message bodies that stand for non-text content.
 PLACEHOLDER_KINDS = {
@@ -77,6 +102,30 @@ def _classify(line: str) -> Tuple[str, object]:
     return "other", None
 
 
+def _event_type(body: str) -> Optional[str]:
+    """The kind of LINE notice this message body is ("unsent", "gift", ...), or None for a real message."""
+    for name, pattern in EVENT_FULL:
+        if pattern.fullmatch(body):
+            return name
+    for name, pattern in EVENT_SEARCH:
+        if pattern.search(body):
+            return name
+    return None
+
+
+def _body_kind(body: str) -> str:
+    """Kind of a real message from its whole body: placeholder word, call duration, file name, or text."""
+    if not body:
+        return KIND_EMPTY
+    if body in PLACEHOLDER_KINDS:
+        return PLACEHOLDER_KINDS[body]
+    if CALL_DURATION_RE.fullmatch(body):
+        return KIND_CALL
+    if FILE_RE.fullmatch(body):
+        return KIND_FILE
+    return KIND_TEXT
+
+
 def _clean_names(names: Optional[Sequence[str]]) -> List[str]:
     out: List[str] = []
     for n in names or ():
@@ -93,7 +142,9 @@ class LinePcImporter:
     # the vault refuses to mix parser versions (see importers.parser_id, Vault.add_import).
     #   v1 (2026-12-30): first version; not recorded in person.json.
     #   v2 (2026-12-31): a day line needs the matching English weekday.
-    version = 2
+    #   v3 (2026-12-31): LINE notices are skipped (unsent, gift, announcement, transfer);
+    #                    call durations become kind call and bare file names kind file.
+    version = 3
 
     # ------------------------------------------------------------------ sniff
     def sniff(self, text: str) -> float:
@@ -170,7 +221,7 @@ class LinePcImporter:
 
         # Pass 2: build messages.
         messages: List[Message] = []
-        system_events = 0
+        events: Dict[str, int] = {}
         orphan_lines = 0
         attached_timed = 0
         datelike_text = 0
@@ -182,13 +233,13 @@ class LinePcImporter:
             if cur is None:
                 return
             ts, sender, body_lines = cur
-            body = "\n".join(body_lines).strip()
-            if not body:
-                kind = KIND_EMPTY
-            else:
-                kind = PLACEHOLDER_KINDS.get(body, KIND_TEXT)
-            messages.append(Message(ts=ts, sender=sender, text=body, kind=kind))
             cur = None
+            body = "\n".join(body_lines).strip()
+            event = _event_type(body) if body else None
+            if event:
+                events[event] = events.get(event, 0) + 1
+                return
+            messages.append(Message(ts=ts, sender=sender, text=body, kind=_body_kind(body)))
 
         for line, (kind, data) in zip(lines, classified):
             if kind == "date":
@@ -202,7 +253,7 @@ class LinePcImporter:
                 hour, minute, rest = data  # type: ignore[misc]
                 if rest.strip() in SYSTEM_LINES:
                     flush()
-                    system_events += 1
+                    events["unsent"] = events.get("unsent", 0) + 1
                     continue
                 sender = None
                 for name in by_length:
@@ -255,7 +306,8 @@ class LinePcImporter:
             format=self.name,
             messages=messages,
             participants=participants,
-            system_events=system_events,
+            system_events=sum(events.values()),
             warnings=warnings,
             uncertain_names=uncertain,
+            events=dict(sorted(events.items())),
         )

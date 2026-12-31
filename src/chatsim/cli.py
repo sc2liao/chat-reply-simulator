@@ -67,10 +67,27 @@ def cmd_sniff(args: argparse.Namespace) -> int:
         kinds[m.kind] = kinds.get(m.kind, 0) + 1
     print("participants: " + ", ".join(f"{n} ({c} messages)" for n, c in counts.items()))
     print(f"messages: {len(result.messages)}  ({_fmt(dict(sorted(kinds.items())))})")
-    print(f"system lines skipped: {result.system_events}")
+    print(f"system lines skipped: {_events(result)}")
     for w in result.warnings:
         print(f"warning: {w}")
     return 0
+
+
+def _events(result) -> str:
+    """'3 (gift 1, unsent 2)': LINE notices that were skipped, by type."""
+    return f"{result.system_events}" + (f" ({_fmt(result.events)})" if result.events else "")
+
+
+# An import into a saved person stops when the file has at least this many messages inside the
+# saved period and fewer than half of them are saved already: an export of the same chat repeats
+# the saved messages there, a different chat with someone of the same display name does not.
+SAME_CHAT_MIN_OVERLAP = 3
+SAME_CHAT_MIN_SHARE = 0.5
+
+
+def _looks_like_another_chat(plan: Dict) -> bool:
+    n = plan["in_saved_period"]
+    return plan["exists"] and n >= SAME_CHAT_MIN_OVERLAP and plan["duplicates_in_saved_period"] < SAME_CHAT_MIN_SHARE * n
 
 
 def cmd_import(args: argparse.Namespace) -> int:
@@ -111,7 +128,7 @@ def cmd_import(args: argparse.Namespace) -> int:
     print(f"format: {result.format}")
     print(
         f"messages parsed: {len(result.messages)}  (empty dropped {dropped_empty}, "
-        f"system lines skipped {result.system_events})"
+        f"system lines skipped {_events(result)})"
     )
     print(f"kept: {len(messages)}  ({_fmt(dict(sorted(kinds.items())))})")
     if args.redact == "off":
@@ -121,12 +138,33 @@ def cmd_import(args: argparse.Namespace) -> int:
             f"redacted: {red['url']} links, {red['email']} e-mails, {red['id']} ID numbers, "
             f"{red['number']} number runs (in {red['messages_changed']} messages)"
         )
-    print(f"person id: {pid}")
+
+    parser = parser_id(importer)
+    profile = redaction_profile(args.redact)
+    vault = Vault(args.vault)
+    plan = vault.plan_import(
+        pid, me_name=me, participants=result.participants, messages=messages,
+        redaction_profile=profile, parser=parser,
+    )
+    if plan["exists"]:
+        print(
+            f"person id: {pid} (adds to the saved person: {plan['saved_total']} messages, "
+            f"{str(plan['saved_first'])[:10]} .. {str(plan['saved_last'])[:10]}; "
+            f"{plan['would_add']} new, {plan['duplicates']} already saved)"
+        )
+    else:
+        print(f"person id: {pid} (new person)")
+    if _looks_like_another_chat(plan) and not args.merge:
+        raise ImporterError(
+            f"{plan['in_saved_period']} messages of this file fall in the period already saved for '{pid}', "
+            f"but only {plan['duplicates_in_saved_period']} of them are saved: this looks like a different chat "
+            f"with someone of the same name. Save it as another person with --person NEW_ID, "
+            f"or add --merge if it really is the same chat."
+        )
     if args.dry_run:
         print("dry run: nothing was saved")
         return 0
 
-    parser = parser_id(importer)
     info = {
         "sha256": hashlib.sha256(raw).hexdigest(),
         "bytes": len(raw),
@@ -135,10 +173,10 @@ def cmd_import(args: argparse.Namespace) -> int:
         "parsed": len(result.messages),
         "dropped_empty": dropped_empty,
         "system_events": result.system_events,
+        "events": result.events,
         "redact_mode": args.redact,
         "redactions": red,
     }
-    vault = Vault(args.vault)
     res = vault.add_import(
         pid,
         display_name=other,
@@ -147,7 +185,7 @@ def cmd_import(args: argparse.Namespace) -> int:
         source_format=result.format,
         messages=messages,
         import_info=info,
-        redaction_profile=redaction_profile(args.redact),
+        redaction_profile=profile,
         parser=parser,
     )
     if res["already_imported"]:
@@ -223,6 +261,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--redact", choices=list(REDACT_MODES), default="standard", help="mask links/numbers (default: standard)")
     p.add_argument("--format", default="auto", choices=["auto"] + sorted(IMPORTERS), help="export format (default: auto)")
     p.add_argument("--dry-run", action="store_true", help="parse and report only; save nothing")
+    p.add_argument("--merge", action="store_true",
+                   help="add to the saved person even if the file looks like a different chat")
     p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("persons", parents=[common], help="list saved people")

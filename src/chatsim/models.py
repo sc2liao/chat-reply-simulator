@@ -17,8 +17,9 @@ KIND_PHOTO = "photo"
 KIND_STICKER = "sticker"
 KIND_VIDEO = "video"
 KIND_CALL = "call"
+KIND_FILE = "file"
 KIND_EMPTY = "empty"
-KINDS = (KIND_TEXT, KIND_PHOTO, KIND_STICKER, KIND_VIDEO, KIND_CALL, KIND_EMPTY)
+KINDS = (KIND_TEXT, KIND_PHOTO, KIND_STICKER, KIND_VIDEO, KIND_CALL, KIND_FILE, KIND_EMPTY)
 
 # How non-text messages are shown inside prompts and training datasets.
 PLACEHOLDER_TAGS = {
@@ -26,7 +27,26 @@ PLACEHOLDER_TAGS = {
     KIND_STICKER: "[sticker]",
     KIND_VIDEO: "[video]",
     KIND_CALL: "[call]",
+    KIND_FILE: "[file]",
 }
+
+# What redaction (clean.redact) puts in place of an identifier.
+URL_TOKEN = "<URL>"
+EMAIL_TOKEN = "<EMAIL>"
+ID_TOKEN = "<ID>"
+NUMBER_TOKEN = "<NUMBER>"
+REDACTION_TOKENS = (URL_TOKEN, EMAIL_TOKEN, ID_TOKEN, NUMBER_TOKEN)
+
+
+def has_own_text(text: str) -> bool:
+    """True if something the person typed is left once the redaction tokens are removed.
+
+    A message that was only a link is just "<URL>" after redaction: it says nothing about
+    how the person writes, so it must not count as a reply (emoji and "?" do count).
+    """
+    for token in REDACTION_TOKENS:
+        text = text.replace(token, "")
+    return bool(text.strip())
 
 
 def ts_minutes(ts: str) -> int:
@@ -103,8 +123,8 @@ class Turn:
 
     @property
     def is_spoken(self) -> bool:
-        """True if the turn contains real text (not only stickers/photos/calls)."""
-        return any(m.kind == KIND_TEXT and m.text for m in self.parts)
+        """True if the turn contains real text (not only stickers/photos/calls/files or bare links)."""
+        return any(m.kind == KIND_TEXT and has_own_text(m.text) for m in self.parts)
 
 
 @dataclass

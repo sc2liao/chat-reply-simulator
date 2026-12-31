@@ -3,7 +3,7 @@ import unittest
 import _path  # noqa: F401  (adds ../src to sys.path)
 from chatsim.importers import ImporterError, detect
 from chatsim.importers.line_pc import LinePcImporter
-from samples import MULTILINE_TEXT, ME, OTHER, SAMPLE_LINE_PC
+from samples import MULTILINE_TEXT, ME, OTHER, SAMPLE_LINE_PC, SAMPLE_LINE_PC_EVENTS
 
 
 class SniffTests(unittest.TestCase):
@@ -168,6 +168,46 @@ class DayLineTests(unittest.TestCase):
         res = LinePcImporter().parse(text, names=[ME, OTHER])
         self.assertEqual([m.ts for m in res.messages], ["2026-01-05T09:00", "2026-01-06T09:01"])
         self.assertEqual(res.warnings, [])
+
+
+class EventLineTests(unittest.TestCase):
+    """LINE notices under a name are skipped and counted; call durations and file names get their own kind."""
+
+    def setUp(self):
+        self.res = LinePcImporter().parse(SAMPLE_LINE_PC_EVENTS)
+
+    def test_notices_are_counted_by_type_and_not_stored(self):
+        self.assertEqual(self.res.events, {"announcement": 1, "gift": 1, "transfer": 1, "unsent": 2})
+        self.assertEqual(self.res.system_events, 5)
+        texts = " ".join(m.text for m in self.res.messages)
+        for fragment in ("unsent", "Gifted", "announcement", "NT$"):
+            self.assertNotIn(fragment, texts)
+        self.assertEqual(self.res.participants, [ME, OTHER])
+        self.assertEqual(self.res.uncertain_names, [])
+
+    def test_call_durations_and_files(self):
+        kinds = [(m.text, m.kind) for m in self.res.messages]
+        self.assertEqual(
+            kinds,
+            [
+                ("在嗎", "text"),
+                ("03:25", "call"),
+                ("1:02:03", "call"),
+                ("報告 v2.pdf", "file"),
+                ("10:30 見", "text"),          # a time with words is typed text
+                ("我等下轉帳給你", "text"),      # typed, not a payment notice
+                ("好", "text"),
+            ],
+        )
+
+    def test_file_names_need_a_known_extension_and_no_slash(self):
+        text = "2026.02.02 Monday\n10:00 小明 a/b.pdf\n10:01 小華 notes.PDF\n10:02 小明 v1.2\n"
+        res = LinePcImporter().parse(text, names=[ME, OTHER])
+        self.assertEqual([m.kind for m in res.messages], ["text", "file", "text"])
+
+    def test_events_count_in_the_sample_too(self):
+        res = LinePcImporter().parse(SAMPLE_LINE_PC)
+        self.assertEqual(res.events, {"unsent": 1})
 
 
 if __name__ == "__main__":

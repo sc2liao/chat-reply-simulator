@@ -133,6 +133,87 @@ class Vault:
         return out
 
     # ---------------------------------------------------------------- writing
+    @staticmethod
+    def _check_compatible(
+        pid: str,
+        meta: Dict[str, Any],
+        me_name: str,
+        participants: Sequence[str],
+        redaction_profile: Optional[str],
+        parser: Optional[str],
+    ) -> None:
+        """Raise StoreError if an import with these settings must not be merged into saved person `pid`."""
+        if meta.get("me_name") != me_name:
+            raise StoreError(
+                f"Person '{pid}' was saved with you as '{meta.get('me_name')}', not '{me_name}'. "
+                "Use the same --me name, or a different --person id."
+            )
+        if sorted(meta.get("participants", [])) != sorted(participants):
+            raise StoreError(
+                f"The participants in this file differ from those saved for '{pid}'. "
+                "Use a different --person id if this is another chat."
+            )
+        saved_profile = meta.get("redaction_profile")
+        if redaction_profile and saved_profile and saved_profile != redaction_profile:
+            raise StoreError(
+                f"'{pid}' was saved with redaction '{saved_profile}', but this import uses '{redaction_profile}'. "
+                "Mixing them would create duplicate messages. Remove the person and import all exports again "
+                "(keep your original export files), or use the same settings as before."
+            )
+        saved_parser = meta.get("parser")
+        if parser and saved_parser != parser:
+            raise StoreError(
+                f"'{pid}' was saved with parser '{saved_parser or 'unknown (an older chatsim)'}', "
+                f"but this import uses '{parser}'. The parser changed how messages are read, so mixing "
+                "them could create duplicate messages. Remove the person and import all exports again "
+                "(keep your original export files)."
+            )
+
+    def plan_import(
+        self,
+        pid: str,
+        *,
+        me_name: str,
+        participants: Sequence[str],
+        messages: Sequence[Message],
+        redaction_profile: Optional[str] = None,
+        parser: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """What `add_import` would do, without writing anything. Raises StoreError like add_import.
+
+        Returns {"exists", "would_add", "duplicates", "saved_total", "saved_first", "saved_last",
+        "in_saved_period", "duplicates_in_saved_period"}. The last two count the file's messages
+        that fall inside the saved time range: an export of the same chat repeats the saved
+        messages there, while a different chat with someone of the same name repeats none.
+        """
+        if not self.exists(pid):
+            return {
+                "exists": False, "would_add": len({m.key() for m in messages}), "duplicates": 0,
+                "saved_total": 0, "saved_first": None, "saved_last": None,
+                "in_saved_period": 0, "duplicates_in_saved_period": 0,
+            }
+        meta = self.load_meta(pid)
+        self._check_compatible(pid, meta, me_name, participants, redaction_profile, parser)
+        existing = self.load_messages(pid)
+        have = {m.key() for m in existing}
+        first = existing[0].ts if existing else None
+        last = existing[-1].ts if existing else None
+        new_keys = set()
+        in_period = dup_in_period = 0
+        for m in messages:
+            k = m.key()
+            if k not in have:
+                new_keys.add(k)
+            if first is not None and first <= m.ts <= last:     # ISO timestamps compare as text
+                in_period += 1
+                if k in have:
+                    dup_in_period += 1
+        return {
+            "exists": True, "would_add": len(new_keys), "duplicates": len(messages) - len(new_keys),
+            "saved_total": len(existing), "saved_first": first, "saved_last": last,
+            "in_saved_period": in_period, "duplicates_in_saved_period": dup_in_period,
+        }
+
     def add_import(
         self,
         pid: str,
@@ -162,31 +243,7 @@ class Vault:
         meta: Dict[str, Any]
         if meta_path.is_file():
             meta = self.load_meta(pid)
-            if meta.get("me_name") != me_name:
-                raise StoreError(
-                    f"Person '{pid}' was saved with you as '{meta.get('me_name')}', not '{me_name}'. "
-                    "Use the same --me name, or a different --person id."
-                )
-            if sorted(meta.get("participants", [])) != sorted(participants):
-                raise StoreError(
-                    f"The participants in this file differ from those saved for '{pid}'. "
-                    "Use a different --person id if this is another chat."
-                )
-            saved_profile = meta.get("redaction_profile")
-            if redaction_profile and saved_profile and saved_profile != redaction_profile:
-                raise StoreError(
-                    f"'{pid}' was saved with redaction '{saved_profile}', but this import uses '{redaction_profile}'. "
-                    "Mixing them would create duplicate messages. Remove the person and import all exports again "
-                    "(keep your original export files), or use the same settings as before."
-                )
-            saved_parser = meta.get("parser")
-            if parser and saved_parser != parser:
-                raise StoreError(
-                    f"'{pid}' was saved with parser '{saved_parser or 'unknown (an older chatsim)'}', "
-                    f"but this import uses '{parser}'. The parser changed how messages are read, so mixing "
-                    "them could create duplicate messages. Remove the person and import all exports again "
-                    "(keep your original export files)."
-                )
+            self._check_compatible(pid, meta, me_name, participants, redaction_profile, parser)
             existing = self.load_messages(pid)
         else:
             meta = {

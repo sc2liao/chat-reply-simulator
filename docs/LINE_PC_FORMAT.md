@@ -22,7 +22,10 @@ importing them one after another into the same person is safe (duplicates are sk
                                   <-
 第四行
 09:06 小華 Stickers              <- non-text content shows as a plain English word
+09:07 小明 03:25                 <- a call that took place: only its duration
+09:08 小華 報告 v2.pdf           <- a file: only its name
 09:12 Message unsent.            <- system line: time + text, no sender
+09:13 小華 unsent a message.     <- a LINE notice under a name: nobody typed it
 2026.01.06 Tuesday
 ```
 
@@ -33,8 +36,8 @@ importing them one after another into the same person is safe (duplicates are sk
 | Day line | `YYYY.M.D` followed by the English weekday of that date (`Monday` or `Mon`, any case). A date with no weekday, a wrong one, or an impossible date is ordinary message text, counted in a warning (decision D14). The reason: Chinese has no spaces, so a line such as `2026.12.30 去台北` inside a message would otherwise look like "date + one word", and the following messages would get the wrong date. |
 | Message line | `HH:MM`, one space, then `<name> <text>`. Hour must be 0-23, minute 0-59, otherwise the line is ordinary text. |
 | Continuation | Any other line belongs to the current message (blank lines too). A time-like line that does not start with a known name is also kept as continuation, with a warning. |
-| Placeholders | Whole-body words: `Photos`, `Stickers`, `Videos` (kinds photo/sticker/video), `Missed call`, `Canceled`, `No answer` (kind call). Files appear as the bare file name and the duration of a call as `MM:SS`; `line_pc-v2` still stores both as text (see "Not covered yet"). Voice messages and locations were not seen; add them in `PLACEHOLDER_KINDS` when a sample shows up. |
-| Unsent | `HH:MM Message unsent.` has no sender. Counted as a system event and skipped. `HH:MM <name> unsent a message.` also occurs and is still stored as text (see "Not covered yet"). |
+| Placeholders | Whole-body words: `Photos`, `Stickers`, `Videos` (kinds photo/sticker/video), `Missed call`, `Canceled`, `No answer` (kind call). Since `line_pc-v3`: a body that is only a duration (`03:25`, `1:02:03`) is a call that took place (kind call; a message that is only a typed time such as `10:30` is read as a call too, which is rare), and a one-line body that is a file name with a common extension and no slash (`notes.pdf`) is kind file. Voice messages and locations were not seen; add them in `PLACEHOLDER_KINDS` when a sample shows up. |
+| Notices | Nobody typed these, so they are skipped and counted by type (`sniff` and `import` print the counts; `person.json` keeps them per import as `events`): `HH:MM Message unsent.` (no sender) and `HH:MM <name> unsent a message.` (type `unsent`), `Gifted you ...` (`gift`), `... made an <u>announcement</u>.` (`announcement`), and LINE Pay notices: Chinese system text with `NT$<amount>的轉帳`, `轉帳給您` or `轉帳失敗` (`transfer`). A person typing about a transfer in their own words ("我等下轉帳給你") is not matched. |
 | Resolution | Minutes. No seconds, no message IDs. |
 | Empty body | A name with nothing after it. If the text starts on the next line it is a normal message; if nothing follows, kind `empty` (dropped by `import`). |
 
@@ -62,21 +65,23 @@ Importing an overlapping export adds only the messages that are not stored yet. 
 |---|---|---|
 | `line_pc-v1` | 2026-12-30 | First version (not recorded in `person.json`). |
 | `line_pc-v2` | 2026-12-31 | A day line needs the matching English weekday. |
+| `line_pc-v3` | 2026-12-31 | LINE notices are skipped and counted (unsent, gift, announcement, transfer); call durations become kind call, bare file names kind file. |
 
 ## What the reference export contained
 
 No content and no counts from the real export are kept here: numbers about a real chat describe real people too (AGENTS.md, rule 1).
 It contained mostly text; photo, sticker, video and call placeholders; a few `Message unsent.` lines; multi-line messages
 (continuation lines, some blank); a few messages whose text starts on the line after the sender; and the same text sent twice
-in the same minute (hence `seq`). LINE event lines that the importer still reads as typed text are listed under "Not covered yet".
+in the same minute (hence `seq`); the LINE notices, call durations and file names described above (handled since `line_pc-v3`);
+LINE emoticon codes such as `(cool)` inside typed text (kept as text); and messages that are only a link (stored as `<URL>`
+after redaction; they do not count as replies, see `models.has_own_text`).
 
 ## Not covered yet
 
-* LINE event lines that `line_pc-v2` still stores as typed text (ROADMAP P1-F3): `<name> unsent a message.`, the duration
-  of a call that took place (`MM:SS` as the whole message), `Gifted you some stickers!`, `<name> made an <u>announcement</u>.`,
-  LINE Pay transfer notices (Chinese system text with an amount), and file attachments, which appear as the bare file name (`notes.pdf`).
-* Chinese-language LINE PC exports and other locales: date, weekday and placeholder words probably differ. A sample is needed.
+* Chinese-language LINE PC exports and other locales: date, weekday, placeholder and notice words probably differ. A sample is needed.
   Since `line_pc-v2` such an export is not recognised (its day lines have no English weekday), which is safer than reading it with wrong placeholder kinds.
+* Other LINE notices that were not in the reference export (album, note, poll, location, voice message, other payment texts):
+  they are stored as typed text until a sample shows their exact form.
 * LINE phone exports: reportedly tab-separated and different per language (unverified). A sample is needed (ROADMAP P8).
 * Group chats: more than two names are detected, but `import` accepts exactly two for now.
 

@@ -31,3 +31,21 @@ SAMPLE_LINE_PC = (
 )
 
 MULTILINE_TEXT = "第一行\n第二行\n\n第四行"
+
+# LINE notices written under a name (all invented): 4 notices are skipped, a call duration
+# becomes kind call, a bare file name kind file; typed text that only looks similar stays text.
+SAMPLE_LINE_PC_EVENTS = (
+    "2026.02.02 Monday\n"
+    "10:00 小明 在嗎\n"
+    "10:01 小華 unsent a message.\n"
+    "10:02 小華 03:25\n"
+    "10:05 小明 1:02:03\n"
+    "10:06 小華 Gifted you some stickers!\n"
+    "10:07 小明 made an <u>announcement</u>.\n"
+    "10:08 小明 您已完成NT$500的轉帳。\n"
+    "10:09 小華 報告 v2.pdf\n"
+    "10:10 小華 10:30 見\n"
+    "10:11 小明 我等下轉帳給你\n"
+    "10:12 小華 好\n"
+    "10:13 Message unsent.\n"
+)

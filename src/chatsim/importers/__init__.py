@@ -30,7 +30,7 @@ def detect(text: str) -> Importer:
 
 
 def parser_id(importer: Importer) -> str:
-    """Name and version of a parser, e.g. "line_pc-v2" (saved in person.json as `parser`)."""
+    """Name and version of a parser, e.g. "line_pc-v3" (saved in person.json as `parser`)."""
     return f"{importer.name}-v{importer.version}"
 
 

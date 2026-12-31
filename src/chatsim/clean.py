@@ -10,7 +10,7 @@ from collections import Counter
 from dataclasses import replace
 from typing import Dict, Iterator, List, Sequence, Tuple
 
-from .models import KIND_EMPTY, KIND_TEXT, Exchange, Message, Turn, ts_minutes
+from .models import EMAIL_TOKEN, ID_TOKEN, KIND_EMPTY, KIND_TEXT, NUMBER_TOKEN, URL_TOKEN, Exchange, Message, Turn, ts_minutes
 
 # --------------------------------------------------------------------- redaction
 # Best effort only: it removes the obvious identifiers (links, e-mails, ID numbers,
@@ -19,18 +19,31 @@ from .models import KIND_EMPTY, KIND_TEXT, Exchange, Message, Turn, ts_minutes
 _URL_CHARS = r"A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%"          # ASCII only: stops at CJK punctuation
 URL_RE = re.compile(r"(?:https?://|www\.)[" + _URL_CHARS + r"]+", re.IGNORECASE)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}")
-_TLDS = "com|net|org|edu|gov|io|co|tw|jp|me|tv|cc|ly|gl|be|app|info|us|uk|cn|hk|kr|dev"
+
+# A link typed without http:// or www. ("shopee.tw", "youtu.be/abc"). People also skip the space
+# after a full stop ("ok.me too", "thanks.be careful", "Apple.TV"), so (standard-v2):
+#   * a common domain ending in lower case counts on its own: google.com, shopee.com.tw;
+#   * any other listed ending counts only with a path after it: youtu.be/abc, lin.ee/x, t.me/x.
+_STRONG_TLDS = "com|net|org|edu|gov|tw|jp|uk|cn|hk|kr"
+_WEAK_TLDS = "me|be|tv|co|us|io|ly|gl|cc|app|info|dev|is|ee|to|in|dm|gle|gd|link|site|xyz|shop|page"
 BARE_URL_RE = re.compile(
-    r"(?<![A-Za-z0-9\-.@])(?:[A-Za-z0-9\-]+\.)+(?:" + _TLDS + r")(?![A-Za-z0-9\-])(?:/[" + _URL_CHARS + r"]*)?",
-    re.IGNORECASE,
+    r"(?<![A-Za-z0-9\-.@])(?:[A-Za-z0-9\-]+\.)+"
+    r"(?:(?i:" + _STRONG_TLDS + "|" + _WEAK_TLDS + r")/[" + _URL_CHARS + r"]*"   # any listed ending + a path
+    r"|(?:" + _STRONG_TLDS + r")(?![A-Za-z0-9\-]))"                               # common ending, lower case
 )
 TW_ID_RE = re.compile(r"(?<![A-Za-z0-9])[A-Z][12]\d{8}(?![A-Za-z0-9])")
 
-# A date such as 2026.12.30 is kept; any other run of 8+ digits (single space, hyphen
-# or dot allowed between digits, e.g. phone and account numbers) becomes <NUMBER>.
+# A date such as 2026.12.30 is kept; other runs of 8+ digits become <NUMBER> (standard-v2):
+#   * digits with hyphens or dots between them: 0912345678, 0912-345-678, 123-456-789012;
+#   * spaces too when it looks like a phone number (starts with 0 or follows "+"): 0912 345 678, +886 912 345 678;
+#   * card-like groups of four: 1234 5678 9012.
+# A list such as "100 200 300" is not one number and is kept.
 _DATE_ALT = r"(?:19|20)\d{2}[.\-/](?:0?[1-9]|1[0-2])[.\-/](?:0?[1-9]|[12]\d|3[01])"
+_PHONE = r"(?:0|(?<=\+)\d|(?<=\+ )\d)(?:[ \-.]?\d){7,}"
+_CARD = r"\d{4}(?: \d{4}){2,}"
+_RUN = r"\d(?:[\-.]?\d){7,}"
 LONG_NUM_RE = re.compile(
-    r"(?<!\d)(?:(?P<date>" + _DATE_ALT + r")(?!\d)|(?P<run>\d(?:[ \-.]?\d){7,})(?!\d))"
+    r"(?<!\d)(?:(?P<date>" + _DATE_ALT + r")(?!\d)|(?P<run>" + _PHONE + "|" + _CARD + "|" + _RUN + r")(?!\d))"
 )
 
 # If the message talks about accounts, cards, passwords, codes..., even 4-digit runs are masked.
@@ -46,11 +59,13 @@ REDACT_MODES = ("standard", "off")
 # Bump this whenever the redaction rules above change in a way that alters stored text.
 # Stored text is part of the de-duplication key, so a person must always be imported with
 # the same profile (store.add_import refuses a mismatch instead of silently duplicating).
-REDACTION_VERSION = 1
+#   1 (2026-12-30): first rules.
+#   2 (2026-12-31): fewer false alarms: "ok.me", "Apple.TV", "100 200 300" are kept (see above).
+REDACTION_VERSION = 2
 
 
 def redaction_profile(mode: str) -> str:
-    """Name of the redaction settings, e.g. "standard-v1" or "off"."""
+    """Name of the redaction settings, e.g. "standard-v2" or "off"."""
     if mode not in REDACT_MODES:
         raise ValueError(f"redaction mode must be one of {REDACT_MODES}")
     return f"standard-v{REDACTION_VERSION}" if mode == "standard" else "off"
@@ -69,21 +84,21 @@ def redact(text: str) -> Tuple[str, Dict[str, int]]:
             tail = s[-1] + tail
             s = s[:-1]
         counts["url"] += 1
-        return "<URL>" + tail
+        return URL_TOKEN + tail
 
     def email_sub(_m: "re.Match[str]") -> str:
         counts["email"] += 1
-        return "<EMAIL>"
+        return EMAIL_TOKEN
 
     def id_sub(_m: "re.Match[str]") -> str:
         counts["id"] += 1
-        return "<ID>"
+        return ID_TOKEN
 
     def num_sub(m: "re.Match[str]") -> str:
         if m.re is LONG_NUM_RE and m.group("date"):
             return m.group(0)
         counts["number"] += 1
-        return "<NUMBER>"
+        return NUMBER_TOKEN
 
     out = URL_RE.sub(url_sub, text)
     out = EMAIL_RE.sub(email_sub, out)

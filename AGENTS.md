@@ -30,10 +30,10 @@ chats are in Traditional Chinese.
 
 | Phase | What | Status | Needs |
 |---|---|---|---|
-| P1 | Foundation: LINE PC importer, redaction, vault, stats, CLI, tests | **DONE** (2026-12-30; review fixes and real-export check 2026-12-31; follow-ups P1-F1 to P1-F3 open, best done before real chats are imported) | - |
-| P2 | Datasets and evaluation (time split, fine-tune export, style metrics) | TODO, unassigned | P1 |
-| P3 | Runtime: Ollama client, hardware tiers, `doctor`, chat REPL baseline | TODO, unassigned | P1 |
-| P4 | Retrieval: per-person embedding index, few-shot prompts, blind test | TODO | P2, P3 |
+| P1 | Foundation: LINE PC importer, redaction, vault, stats, CLI, tests | **DONE** (2026-12-30; review fixes and real-export check 2026-12-31; follow-ups P1-F1 to P1-F3 DONE 2026-12-31: parser `line_pc-v3`, redaction `standard-v2`) | - |
+| P2 | Datasets and evaluation (time split, fine-tune export, style metrics) | IN PROGRESS (Claude, 2026-12-31) | P1 |
+| P3 | Runtime: Ollama client, hardware tiers, `doctor`, chat REPL baseline | IN PROGRESS (Claude, 2026-12-31) | P1 |
+| P4 | Retrieval: per-person embedding index, few-shot prompts, blind test | IN PROGRESS (Claude, 2026-12-31) | P2, P3 |
 | P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO | P2, P3, P4 |
 | P6 | Portability: encrypted person packs, per-PC settings | TODO (messages-only part can start now) | P1 |
 | P7 | UI (decision Q1 first) | TODO | P3 |
@@ -73,7 +73,7 @@ Python 3.10 or newer, standard library only. On Windows use `py -3` or `python`.
 ```
 python -m unittest discover -s tests -v                       # run the tests (from the repo root)
 python run_chatsim.py sniff FILE                              # what format is this export? (nothing saved)
-python run_chatsim.py import FILE --me "YOUR NAME" [--person ID] [--names "A,B"] [--redact standard|off] [--dry-run]
+python run_chatsim.py import FILE --me "YOUR NAME" [--person ID] [--names "A,B"] [--redact standard|off] [--dry-run] [--merge]
 python run_chatsim.py persons                                 # list saved people
 python run_chatsim.py stats PERSON [--json]                   # numbers about one chat
 python run_chatsim.py remove PERSON --yes                     # delete a saved person
@@ -105,7 +105,7 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 
 ## 7. Contracts other phases rely on
 
-* **Message record** (`messages.jsonl`, one JSON object per line, UTF-8, `\n` endings): `{"ts":"2026-01-05T09:00","sender":"<name>","text":"<redacted text>","kind":"text|photo|sticker|video|call","seq":0}`.
+* **Message record** (`messages.jsonl`, one JSON object per line, UTF-8, `\n` endings): `{"ts":"2026-01-05T09:00","sender":"<name>","text":"<redacted text>","kind":"text|photo|sticker|video|call|file","seq":0}`.
   `ts` is local time at minute resolution. Identity key: `(ts, sender, text, seq)`. Read the file with `newline="\n"` (`store.Vault.load_messages` does), not `splitlines()`.
 * **Import pipeline** (`cli.cmd_import`): decode -> `importers.detect().parse()` -> stop if `uncertain_names` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version).
 * **Python API**: `importers.detect/IMPORTERS/parser_id`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
@@ -149,6 +149,10 @@ Runtime: none (Python standard library). Planned, none added yet; check the exac
 | D15 | Each importer has a `version`; `person.json` records `parser` (e.g. `line_pc-v2`) and the store refuses a different or missing one, like the redaction profile. | Timestamps and text come from the parser and are part of the de-duplication key; after a parser fix, re-importing would add duplicates. |
 | D16 | `import` stops when an auto-detected name may be cut at a space, until `--names` is given. | Otherwise the rest of the name is stored at the start of every message, which spoils the text the simulator learns from. A rare false alarm costs only one `--names`. |
 | D17 | The code is kept in the owner's GitHub repository `sc2liao/chat-reply-simulator` (remote `origin`, branch `master`). The repository is public, so commits carry the author `sc2liao` with GitHub's private "noreply" address, never a real e-mail (set once per clone: `git config user.email 30033342+sc2liao@users.noreply.github.com`). Only code and docs go there: no private data and no statistics about a real chat (rule 1). | Owner's choice (Q8, 2026-12-31). The other PCs can clone the code (R3); private data travels separately as encrypted packs (R4, P6). Anyone can read a public repository, including the e-mail inside each commit. |
+| D18 | LINE notices under a name (unsent, gift, announcement, LINE Pay transfer) are skipped and counted by type like `Message unsent.`; a body that is only a duration is a call (kind `call`); a bare file name is kind `file` (shown as `[file]`). Parser `line_pc-v3`. | Found on the real export (P1-F3): nobody typed these lines, so they must not teach the simulator how the person writes. A typed time alone ("10:30") is read as a call too; rare. |
+| D19 | Redaction `standard-v2`: a bare domain counts only in lower case with a common ending (`.com`, `.tw`, ...) or with a path (`youtu.be/abc`); spaces inside a digit run count only for phone-like (starts with 0 or follows `+`) or card-like (groups of four) runs. | P1-F2: `ok.me too`, `Apple.TV` and `100 200 300` were masked. Phone, card and account numbers and real links are still masked (tests). |
+| D20 | `import` reports "new person" or "adds to the saved person"; it stops when at least 3 of the file's messages fall in the saved period but fewer than half of those are saved (`--person NEW_ID` or `--merge` to go on). Dry runs run every check. | P1-F1: a different contact with the same display name was merged silently. An export of the same chat repeats the saved messages in the shared period; another chat does not. |
+| D21 | A reply must contain typed text after removing redaction tokens (`models.has_own_text`): a message that was only a link does not count as a reply; emoji and "?" do. | Link-only messages become `<URL>`; as example replies they would teach the model to answer with `<URL>`. |
 
 ## 10. Open questions for the owner
 

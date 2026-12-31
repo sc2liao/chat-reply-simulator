@@ -92,6 +92,56 @@ class RedactTests(unittest.TestCase):
     def test_profile_names(self):
         self.assertEqual(redaction_profile("standard"), f"standard-v{REDACTION_VERSION}")
         self.assertEqual(redaction_profile("off"), "off")
+        self.assertEqual(REDACTION_VERSION, 2)
+
+
+class RedactV2Tests(unittest.TestCase):
+    """standard-v2: fewer false alarms (P1-F2) without letting real links and numbers through."""
+
+    def test_missing_space_after_a_full_stop_is_not_a_link(self):
+        for text in ("thanks.be careful", "ok.me too", "Apple.TV", "see you.at 5", "Line.me"):
+            self.assertEqual(redact(text)[0], text, text)
+
+    def test_common_domains_without_a_path_are_links(self):
+        self.assertEqual(redact("google.com 查一下")[0], "<URL> 查一下")
+        self.assertEqual(redact("看shopee.com.tw就知道")[0], "看<URL>就知道")
+
+    def test_other_endings_count_with_a_path(self):
+        for text in ("youtu.be/abc", "lin.ee/x1Y", "t.me/someone", "reurl.cc/abc", "Apple.TV/x", "pse.is/a1"):
+            self.assertEqual(redact(f"這個 {text} 喔")[0], "這個 <URL> 喔", text)
+
+    def test_a_list_of_numbers_is_kept(self):
+        for text in ("價格 100 200 300", "100 200 300 400", "2026 12 30", "10.30 11.30"):
+            self.assertEqual(redact(text)[0], text, text)
+
+    def test_phone_and_card_numbers_are_still_masked(self):
+        cases = {
+            "打 0912 345 678": "打 <NUMBER>",
+            "打 02 2345 6789": "打 <NUMBER>",
+            "打 0912345678": "打 <NUMBER>",
+            "+886912345678": "+<NUMBER>",
+            "1234 5678 9012 3456": "<NUMBER>",
+            "帳號 123-456-789012": "帳號 <NUMBER>",
+        }
+        for text, expected in cases.items():
+            self.assertEqual(redact(text)[0], expected, text)
+
+
+class SpokenTests(unittest.TestCase):
+    def test_link_only_turn_is_not_a_reply(self):
+        msgs, _ = redact_messages([m("10:00", "A", "hi"), m("10:01", "B", "https://example.com/x")])
+        sessions = sessionize(merge_bursts(msgs))
+        self.assertEqual(list(iter_exchanges(sessions, "B")), [])
+
+    def test_link_with_words_or_emoji_still_counts(self):
+        for reply in ("https://example.com/x 看這個", "😂", "?"):
+            msgs, _ = redact_messages([m("10:00", "A", "hi"), m("10:01", "B", reply)])
+            self.assertEqual(len(list(iter_exchanges(sessionize(merge_bursts(msgs)), "B"))), 1, reply)
+
+    def test_files_are_not_spoken(self):
+        turns = merge_bursts([m("10:00", "A", "notes.pdf", "file")])
+        self.assertFalse(turns[0].is_spoken)
+        self.assertEqual(turns[0].bubbles, ["[file]"])
 
 
 class SeqTests(unittest.TestCase):

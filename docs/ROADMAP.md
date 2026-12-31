@@ -18,7 +18,7 @@ two overlapping partial exports merge to exactly the full chat in either order; 
 
 Review fixes (2026-12-31): day lines need the matching weekday (D14), parser versions are recorded and checked (D15),
 names cut at a space stop the import (D16), stricter person ids; 89 tests. Follow-ups found by the review and by the check on the
-owner's real export (2026-12-31), best done before real chats are imported:
+owner's real export (2026-12-31), **all three DONE 2026-12-31** (D18-D21: parser `line_pc-v3`, redaction `standard-v2`):
 
 | Task | What |
 |---|---|

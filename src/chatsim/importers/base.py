@@ -11,7 +11,7 @@ the de-duplication key (ts, sender, text, seq) comes from the parser.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Protocol, Sequence
+from typing import Dict, List, Optional, Protocol, Sequence
 
 from ..models import Message
 
@@ -25,12 +25,16 @@ class ParseResult:
     format: str
     messages: List[Message]
     participants: List[str]          # in order of first appearance
-    system_events: int = 0           # lines such as "Message unsent." that carry no sender
+    # Notices from the chat app that nobody typed ("Message unsent.", "<name> unsent a message.",
+    # gifts, announcements, payment notices). They are skipped, not stored; `events` counts
+    # them by type (e.g. {"unsent": 2}) and `system_events` is the total.
+    system_events: int = 0
     warnings: List[str] = field(default_factory=list)   # never contain message text
     # Auto-detected names that may be cut at a space ("Mary" of "Mary Ann"). `import` refuses
     # them until the user passes the full names, because the rest of the name would be
     # stored at the start of every message.
     uncertain_names: List[str] = field(default_factory=list)
+    events: Dict[str, int] = field(default_factory=dict)
 
 
 class Importer(Protocol):

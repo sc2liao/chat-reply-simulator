@@ -39,31 +39,41 @@ Vault layout (target; P1 creates the first two files):
 ## 3. Data model (`models.py`)
 
 * `Message(ts, sender, text, kind, seq)`: one chat bubble. `ts` is local time `YYYY-MM-DDTHH:MM` (no time zone, minute resolution).
-  `kind` is text / photo / sticker / video / call / empty. For non-text kinds `text` keeps the original placeholder word.
-  Identity key: `(ts, sender, text, seq)`.
+  `kind` is text / photo / sticker / video / call / file / empty. For non-text kinds `text` keeps the original placeholder word
+  (for a call that took place its duration, for a file its name). Identity key: `(ts, sender, text, seq)`.
+  Notices that nobody typed (unsent, gift, announcement, payment) are not messages: the importer skips and counts them (decision D18).
 * `Turn`: consecutive messages of one sender, each within **2 minutes** of the previous one (`clean.merge_bursts`).
-  A turn is what a person "said" before the other side answered. `Turn.bubbles` lists the bubbles; non-text bubbles show as `[photo]`, `[sticker]`, `[video]`, `[call]`.
+  A turn is what a person "said" before the other side answered. `Turn.bubbles` lists the bubbles; non-text bubbles show as `[photo]`, `[sticker]`, `[video]`, `[call]`, `[file]`.
 * Session: turns separated by less than **6 hours** of silence (`clean.sessionize`).
 * `Exchange(context, reply)`: a reply turn plus up to **4** previous turns of the same session (`clean.iter_exchanges`).
   The reply must contain real text, and by default must answer the other side (it skips the person's own follow-ups and conversation openers).
+  "Real text" means something typed is left after removing the redaction tokens: a message that was only a link (`<URL>`) does not count, an emoji or "?" does (decision D21).
 * Stats and logs use the roles `me` (vault owner) and `them` (saved person), never names.
 
 `person.json` fields: `schema_version`, `id`, `display_name` (the other person), `me_name`, `participants`, `source_format`,
-`parser` (importer name and version, e.g. `line_pc-v2`), `redaction_profile`, `created`, `updated`, `first_ts`, `last_ts`,
+`parser` (importer name and version, e.g. `line_pc-v3`), `redaction_profile`, `created`, `updated`, `first_ts`, `last_ts`,
 `counts` (`total` + per kind), `imports[]` (sha256, bytes, format, parser, parsed, added, duplicates, dropped_empty, system_events,
-redact_mode, redactions, at).
+events (skipped notices by type), redact_mode, redactions, at).
+
+Importing into a saved person: `import` says whether it creates a new person or adds to a saved one (with the saved count and period).
+It stops when at least 3 of the file's messages fall inside the saved period but fewer than half of those are saved already:
+an export of the same chat repeats the saved messages there, while a different contact with the same display name repeats none.
+`--person NEW_ID` saves it as another person; `--merge` adds it anyway (decision D20). A dry run runs every check of a real import.
 
 ## 4. Cleaning and privacy (`clean.py`)
 
 Stored text is redacted; the raw export is never copied into the vault.
-Profile `standard-v1`: links to `<URL>`, e-mail addresses to `<EMAIL>`, Taiwan ID numbers to `<ID>`, runs of 8+ digits
-(single space, hyphen or dot allowed between digits) to `<NUMBER>` except dates such as 2026.12.30, and when a message
-mentions accounts, cards, passwords or codes (Chinese or English words), every run of 4+ digits.
+Profile `standard-v2` (decision D19): links to `<URL>`, e-mail addresses to `<EMAIL>`, Taiwan ID numbers to `<ID>`, and to `<NUMBER>`:
+runs of 8+ digits with hyphens or dots between them, phone-like runs with spaces (starting with 0 or after `+`), card-like groups of four
+(`1234 5678 9012`), except dates such as 2026.12.30; when a message mentions accounts, cards, passwords or codes (Chinese or English words),
+every run of 4+ digits. A link without `http://` or `www.` counts when it ends in a common domain in lower case (`shopee.tw`, `google.com`)
+or has a path after a listed ending (`youtu.be/abc`, `lin.ee/x`), so a missing space after a full stop (`ok.me too`, `Apple.TV`) is kept,
+and a list such as `100 200 300` is not one number. `standard-v1` (2026-12-30) also masked those.
 This is best effort and cannot promise that no personal data remains.
 `REDACTION_VERSION` must be bumped whenever the rules change, because stored text is part of the de-duplication key.
 The store refuses to merge an import made with a different profile (the owner removes the person and imports the original exports again).
 Parsing is versioned the same way, because timestamps and text come from the parser: each importer has a `version`, `person.json`
-records `parser` (e.g. `line_pc-v2`), and the store refuses an import made with a different parser version, or into a person saved
+records `parser` (e.g. `line_pc-v3`), and the store refuses an import made with a different parser version, or into a person saved
 before parser versions were recorded (decision D15).
 
 ## 5. Models: three roles

@@ -9,7 +9,7 @@ import _path  # noqa: F401
 from chatsim.cli import main
 from chatsim.importers import IMPORTERS, parser_id
 from chatsim.store import Vault
-from samples import ME, OTHER, SAMPLE_LINE_PC
+from samples import ME, OTHER, SAMPLE_LINE_PC, SAMPLE_LINE_PC_EVENTS
 
 
 def run(*argv):
@@ -161,6 +161,71 @@ class CliTests(unittest.TestCase):
         theirs = [m.text for m in Vault(self.vault).load_messages("mary-ann") if m.sender == "Mary Ann"]
         self.assertEqual(len(theirs), 6)
         self.assertFalse(any(t.startswith("Ann") for t in theirs))
+
+    def test_import_says_whether_the_person_is_new(self):
+        code, out, _ = self.do_import()
+        self.assertEqual(code, 0)
+        self.assertIn(f"person id: {OTHER} (new person)", out)
+        code, out, _ = self.do_import()
+        self.assertIn(f"person id: {OTHER} (adds to the saved person: 11 messages, 2026-01-05 .. 2026-01-06; "
+                      "0 new, 11 already saved)", out)
+
+    def another_chat_with_the_same_names(self):
+        """Same two display names, same days, different messages: another contact called 小華."""
+        text = (
+            "2026.01.05 Monday\n"
+            "09:30 小明 午安\n"
+            "09:31 小華 吃了嗎\n"
+            "12:00 小明 Stickers\n"
+            "2026.01.06 Tuesday\n"
+            "10:00 小華 好\n"
+            "10:05 小明 嗯嗯\n"
+        )
+        other = self.dir / "other_chat.txt"
+        other.write_text(text, encoding="utf-8")
+        return other
+
+    def test_a_different_chat_with_the_same_name_is_stopped(self):
+        self.do_import()
+        other = self.another_chat_with_the_same_names()
+        code, _, err = run("import", other, "--me", ME, "--vault", self.vault)
+        self.assertEqual(code, 2)
+        self.assertIn("different chat", err)
+        self.assertIn("--person", err)
+        code, out, _ = run("stats", OTHER, "--vault", self.vault, "--json")
+        self.assertEqual(json.loads(out)["messages"], 11)                 # nothing was added
+        code, _, err = run("import", other, "--me", ME, "--vault", self.vault, "--dry-run")
+        self.assertEqual(code, 2)                                           # a dry run stops the same way
+        code, out, _ = run("import", other, "--me", ME, "--vault", self.vault, "--person", "another")
+        self.assertEqual(code, 0)
+        self.assertIn("person id: another (new person)", out)
+
+    def test_merge_overrides_the_different_chat_check(self):
+        self.do_import()
+        other = self.another_chat_with_the_same_names()
+        code, out, _ = run("import", other, "--me", ME, "--vault", self.vault, "--merge")
+        self.assertEqual(code, 0)
+        self.assertIn("saved: ", out)
+
+    def test_dry_run_reports_a_refused_import(self):
+        self.do_import()
+        code, _, err = self.do_import("--redact", "off", "--dry-run")
+        self.assertEqual(code, 2)
+        self.assertIn("redaction", err)
+
+    def test_sniff_and_import_count_line_notices(self):
+        export = self.dir / "events.txt"
+        export.write_text(SAMPLE_LINE_PC_EVENTS, encoding="utf-8")
+        code, out, _ = run("sniff", export)
+        self.assertEqual(code, 0)
+        self.assertIn("system lines skipped: 5 (announcement 1, gift 1, transfer 1, unsent 2)", out)
+        self.assertIn("call 2", out)
+        self.assertIn("file 1", out)
+        code, out, _ = run("import", export, "--me", ME, "--vault", self.vault)
+        self.assertEqual(code, 0)
+        meta = Vault(self.vault).load_meta(OTHER)
+        self.assertEqual(meta["imports"][0]["events"], {"announcement": 1, "gift": 1, "transfer": 1, "unsent": 2})
+        self.assertEqual(meta["counts"]["call"], 2)
 
     def test_parser_version_is_saved(self):
         self.do_import()

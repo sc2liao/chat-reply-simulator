@@ -97,6 +97,29 @@ class VaultTests(unittest.TestCase):
             self.add(self.msgs, parser="line_pc-v2")
         self.assertIn("older chatsim", str(ctx.exception))
 
+    def test_plan_import_for_a_new_person(self):
+        plan = self.vault.plan_import("xiaohua", me_name=ME, participants=self.participants, messages=self.msgs)
+        self.assertEqual((plan["exists"], plan["would_add"], plan["duplicates"]), (False, 11, 0))
+        self.assertFalse(self.vault.root.exists())                 # nothing written
+
+    def test_plan_import_counts_messages_in_the_saved_period(self):
+        self.add(self.msgs[:6])
+        plan = self.vault.plan_import("xiaohua", me_name=ME, participants=self.participants, messages=self.msgs)
+        self.assertEqual((plan["exists"], plan["would_add"], plan["duplicates"]), (True, 5, 6))
+        self.assertEqual((plan["saved_total"], plan["saved_first"]), (6, "2026-01-05T09:00"))
+        self.assertEqual((plan["in_saved_period"], plan["duplicates_in_saved_period"]), (6, 6))
+        other_chat = [Message(m.ts, m.sender, "別的聊天" + m.text, m.kind, m.seq) for m in self.msgs]
+        plan = self.vault.plan_import("xiaohua", me_name=ME, participants=self.participants, messages=other_chat)
+        self.assertEqual((plan["in_saved_period"], plan["duplicates_in_saved_period"]), (6, 0))
+
+    def test_plan_import_runs_the_same_checks(self):
+        self.add(self.msgs, parser="line_pc-v3")
+        with self.assertRaises(StoreError):
+            self.vault.plan_import("xiaohua", me_name=OTHER, participants=self.participants, messages=self.msgs)
+        with self.assertRaises(StoreError):
+            self.vault.plan_import("xiaohua", me_name=ME, participants=self.participants, messages=self.msgs,
+                                   parser="line_pc-v2")
+
     def test_unicode_line_separators_survive(self):
         tricky = [
             Message("2026-01-05T09:00", ME, "a\u2028b\u2029c\x85d"),
