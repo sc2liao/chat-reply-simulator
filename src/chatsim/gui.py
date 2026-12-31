@@ -53,8 +53,9 @@ _OPEN_WINDOWS: List[Any] = []
 
 HELP_TEXT = """How to use chatsim
 
-1. Import a chat. Click "Import chat…" and choose the export file. In LINE for PC: open the chat,
-   use the menu at the top right and choose "Save chat" (scroll up first, so older messages are included).
+1. Import a chat. Click "Import chat…" and choose the export file: LINE (PC or phone), Telegram (result.json)
+   or WhatsApp. In LINE for PC: open the chat, use the menu at the top right and choose "Save chat" (scroll up
+   first, so older messages are included). The import window says how to export from the other apps.
    Say which name is you, then click Import.
 
 2. Build the example index (the import offers it). The program then finds past conversations with a
@@ -73,6 +74,9 @@ HELP_TEXT = """How to use chatsim
 
 5. A note about the person (Person > Note about this person…): who they are to you, their age, how they
    usually talk. It goes into every prompt, so the replies fit better. The prompt also says the date and time.
+
+6. Ask about a chat (Person > Ask about this chat…): "When did we go to Tainan?" The chat model answers from
+   the parts of the chat that match the question, and shows them. Person > Statistics… shows the numbers.
 
 Conversations are not saved. The saved people stay in this PC's data folder (File > Open the data folder).
 To take a person to another PC: File > Export person to a pack, then File > Import a person pack there.
@@ -569,6 +573,8 @@ class App:
         p = tk.Menu(m, tearoff=0)
         p.add_command(label="Build example index", command=self.build_index)
         p.add_command(label="Note about this person…", command=self.open_note)
+        p.add_command(label="Ask about this chat…", command=self.open_ask)
+        p.add_command(label="Statistics…", command=self.open_stats)
         p.add_command(label="Remove person…", command=self.remove_person)
         m.add_cascade(label="Person", menu=p)
         mm = tk.Menu(m, tearoff=0)
@@ -1068,6 +1074,18 @@ class App:
         if self.core is None or pid is None:
             return None
         return NoteDialog(self, pid)
+
+    def open_ask(self) -> Optional["AskDialog"]:
+        pid = self.selected_pid()
+        if self.core is None or pid is None:
+            return None
+        return AskDialog(self, pid)
+
+    def open_stats(self) -> Optional["StatsDialog"]:
+        pid = self.selected_pid()
+        if self.core is None or pid is None:
+            return None
+        return StatsDialog(self, pid)
 
     def open_import(self, path: Optional[Path] = None) -> Optional["ImportDialog"]:
         if self.core is None or self.busy:
@@ -1616,6 +1634,130 @@ class NoteDialog(tk.Toplevel):
             return
         self.app.set_activity("Note saved: it is in the prompt from the next reply on" if text else "Note removed")
         self.destroy()
+
+
+class AskDialog(tk.Toplevel):
+    """A question about a saved chat (P8-5, D42): the answer comes from the parts of the chat shown below it."""
+
+    def __init__(self, app: App, pid: str):
+        super().__init__(app.root)
+        self.app, self.pid = app, pid
+        self.busy = False
+        self.answered: Any = None
+        px = app.px
+        name = next((p["name"] for p in app.persons if p["id"] == pid), pid)
+        self.title(f"Ask about the chat with {name}")
+        self.transient(app.root)
+        self.geometry(f"{px(720)}x{px(560)}")
+        body = ttk.Frame(self, padding=px(14))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Ask something about this chat, for example “When did we go to Tainan?”. The chat model "
+                             "answers only from the parts of the chat that match the question; they are shown below the "
+                             "answer. Nothing is saved, and nothing leaves this PC.",
+                  wraplength=px(680), justify="left").pack(anchor="w")
+        row = ttk.Frame(body)
+        row.pack(fill="x", pady=(px(8), 0))
+        self.question = ttk.Entry(row, font=app.f_chat)
+        self.question.pack(side="left", fill="x", expand=True)
+        self.question.bind("<Return>", lambda event: self.ask())
+        self.b_ask = ttk.Button(row, text="Ask", command=self.ask)
+        self.b_ask.pack(side="left", padx=(px(6), 0))
+        self.status = ttk.Label(body, text="", style="Small.TLabel", wraplength=px(680), justify="left")
+        self.status.pack(anchor="w", pady=(px(6), px(2)))
+        self.answer = tk.Text(body, height=5, wrap="word", font=app.f_chat, state="disabled")
+        self.answer.pack(fill="x")
+        ttk.Label(body, text="From these parts of the chat:", style="Bold.TLabel").pack(anchor="w", pady=(px(8), px(2)))
+        self.parts = tk.Text(body, height=12, wrap="word", font=app.f_chat, state="disabled")
+        self.parts.pack(fill="both", expand=True)
+        ttk.Button(body, text="Close", command=self.destroy).pack(anchor="e", pady=(px(8), 0))
+        self.question.focus_set()
+
+    def alive(self) -> bool:
+        try:
+            return bool(self.winfo_exists())
+        except tk.TclError:
+            return False
+
+    @staticmethod
+    def _set(widget: tk.Text, text: str, append: bool = False) -> None:
+        widget.configure(state="normal")
+        if not append:
+            widget.delete("1.0", "end")
+        widget.insert("end", text)
+        widget.configure(state="disabled")
+
+    def ask(self) -> None:
+        question = self.question.get().strip()
+        if not question or self.busy:
+            return
+        self.busy = True
+        self.b_ask.state(["disabled"])
+        self._set(self.answer, "")
+        self._set(self.parts, "")
+        app, core, pid = self.app, self.app.core, self.pid
+        model = core.rt.chat_model
+        wait = (" It loads the model first: on a PC without an NVIDIA GPU that takes about half a minute."
+                if model not in app.loaded else "")
+        self.status.configure(text=f"Searching the chat; then {model} writes the answer.{wait}", style="Small.TLabel")
+
+        def on_text(piece: str) -> None:              # background thread
+            app.post(lambda: self._piece(piece))
+        app.run_bg(lambda: core.ask(pid, question, on_text=on_text), done=lambda a: self._done(a, model),
+                   fail=self._failed)
+
+    def _piece(self, piece: str) -> None:
+        if self.alive():
+            self._set(self.answer, piece, append=True)
+
+    def _done(self, answer: Any, model: str) -> None:
+        if answer.result is not None:
+            self.app.loaded.add(model)                 # freed when the window closes, like the chat's models
+        if not self.alive():
+            return
+        self.busy = False
+        self.answered = answer
+        self.b_ask.state(["!disabled"])
+        self._set(self.answer, answer.text)
+        self._set(self.parts, "\n\n".join(answer.texts))
+        by = f"Answer by {model}; " if answer.result is not None else ""
+        self.status.configure(text=f"{by}{answer.note}.", style="Small.TLabel")
+
+    def _failed(self, exc: BaseException) -> None:
+        if not self.alive():
+            return
+        self.busy = False
+        self.b_ask.state(["!disabled"])
+        text = str(exc) if isinstance(exc, SAFE_ERRORS) else f"Something went wrong ({type(exc).__name__}): {exc}"
+        self.status.configure(text=text, style="Error.TLabel")
+
+
+class StatsDialog(tk.Toplevel):
+    """The numbers of a saved chat (`chatsim stats`): messages, months, busiest hours, reply delays."""
+
+    def __init__(self, app: App, pid: str):
+        super().__init__(app.root)
+        self.app, self.pid = app, pid
+        px = app.px
+        name = next((p["name"] for p in app.persons if p["id"] == pid), pid)
+        self.title(f"Statistics: {name}")
+        self.transient(app.root)
+        body = ttk.Frame(self, padding=px(14))
+        body.pack(fill="both", expand=True)
+        self.text = tk.Text(body, width=96, height=20, wrap="word", state="disabled")
+        self.text.pack(fill="both", expand=True)
+        ttk.Button(body, text="Close", command=self.destroy).pack(anchor="e", pady=(px(8), 0))
+        self.shown = ""
+        self._show("Counting…")
+        app.run_bg(lambda: app.core.stats_text(pid), done=self._show, fail=lambda e: self._show(str(e)))
+
+    def _show(self, text: str) -> None:
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        self.shown = text
+        AskDialog._set(self.text, text)
 
 
 class SettingsDialog(tk.Toplevel):

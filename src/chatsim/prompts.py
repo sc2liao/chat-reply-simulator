@@ -13,7 +13,7 @@ After the system prompt come context_lines (D40): the date and time of the reply
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Dict, List, Optional, Sequence
 
 from .metrics import script_counts
@@ -107,6 +107,24 @@ _WEEKDAYS = {
 _NOW = {LANG_ZH_HANT: "現在是 {date}（{weekday}）{time}。", LANG_OTHER: "It is now {weekday}, {date}, {time}."}
 _NOTE = {LANG_ZH_HANT: "關於這段對話的背景：{note}", LANG_OTHER: "Background to this chat: {note}"}
 
+# Ask the chat (P8-5, D42): the owner's questions about a saved chat, answered from parts of it.
+_ASK_SYSTEM = {
+    LANG_ZH_HANT: ("你幫使用者查聊天記錄。下面是{chat}裡的幾段對話，每段前面有日期和時間。只根據這些對話回答問題，"
+                   "用繁體中文簡短回答，並說出答案出自哪一天的對話。這些對話裡找不到答案時，就說找不到，不要猜。"),
+    LANG_OTHER: ("You help the user look things up in a chat history. Below are a few parts of {chat}, each with its date "
+                 "and time. Answer the question only from these parts, briefly, in the language of the question, and say "
+                 "on which date the answer appears. If the parts do not contain the answer, say so instead of guessing."),
+}
+_ASK_CHAT = {
+    LANG_ZH_HANT: ("使用者（{me}）和{other}的聊天", "使用者（{me}）所在的群組「{group}」"),
+    LANG_OTHER: ("the chat between the user ({me}) and {other}", 'the group chat "{group}" of the user ({me})'),
+}
+_ASK_PART = {LANG_ZH_HANT: "[{n}] {start} 到 {end}", LANG_OTHER: "[{n}] {start} to {end}"}
+_ASK_WHEN = {LANG_ZH_HANT: "{date}（{weekday}）{time}", LANG_OTHER: "{weekday}, {date}, {time}"}
+_ASK_QUESTION = {LANG_ZH_HANT: "問題：{q}", LANG_OTHER: "Question: {q}"}
+_ASK_NOTHING = {LANG_ZH_HANT: "聊天記錄裡找不到和這個問題有關的對話。",
+                LANG_OTHER: "Nothing in the chat seems to be about this question."}
+
 _EXAMPLES_INTRO = {
     LANG_ZH_HANT: "以下是過去真實對話的例子（「{them}」的回覆是要模仿的對象）：",
     LANG_OTHER: 'Examples from past real conversations (imitate the replies of "{them}"):',
@@ -177,6 +195,37 @@ def context_lines(language: str, now: Optional[str] = None, note: str = "") -> s
     if note:
         lines.append(_NOTE.get(language, _NOTE[LANG_OTHER]).format(note=note))
     return "\n".join(lines)
+
+
+def weekday_name(language: str, ts: str) -> str:
+    """The weekday of a "YYYY-MM-DD..." time in the chat's language ("星期四", "Thursday")."""
+    day = date(int(ts[0:4]), int(ts[5:7]), int(ts[8:10]))
+    return _WEEKDAYS.get(language, _WEEKDAYS[LANG_OTHER])[day.weekday()]
+
+
+def ask_system(language: str, me: str, other: Optional[str] = None, group: Optional[str] = None) -> str:
+    """System prompt of "ask the chat": `other` in a chat of two, `group` (its name) in a group chat."""
+    pair, grouped = _ASK_CHAT.get(language, _ASK_CHAT[LANG_OTHER])
+    chat = grouped.format(me=me, group=group) if group is not None else pair.format(me=me, other=other)
+    return _ASK_SYSTEM.get(language, _ASK_SYSTEM[LANG_OTHER]).format(chat=chat)
+
+
+def ask_part_header(language: str, n: int, first: str, last: str) -> str:
+    """'[1] 2026-03-05（星期四）20:10 到 20:43': part n of the chat, from `first` to `last` (message times)."""
+    def when(ts: str) -> str:
+        return _ASK_WHEN.get(language, _ASK_WHEN[LANG_OTHER]).format(
+            date=ts[:10], weekday=weekday_name(language, ts), time=ts[11:16])
+    end = last[11:16] if last[:10] == first[:10] else when(last)
+    return _ASK_PART.get(language, _ASK_PART[LANG_OTHER]).format(n=n, start=when(first), end=end)
+
+
+def ask_question(language: str, question: str) -> str:
+    return _ASK_QUESTION.get(language, _ASK_QUESTION[LANG_OTHER]).format(q=question.strip())
+
+
+def ask_nothing(language: str) -> str:
+    """The answer when no part of the chat shares anything with the question (the model is not asked)."""
+    return _ASK_NOTHING.get(language, _ASK_NOTHING[LANG_OTHER])
 
 
 def examples_intro(role: str, language: str, speaker: Optional[str] = None) -> str:

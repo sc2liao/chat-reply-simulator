@@ -1,8 +1,8 @@
 # DESIGN
 
 Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`), P7 (local web page, desktop window with
-model management), P8-1 (LINE phone importer), P8-3 (Telegram and WhatsApp importers, section 19) and P8-4 (group chats, section 18)
-are implemented and tested.
+model management), P8-1 (LINE phone importer), P8-3 (Telegram and WhatsApp importers, section 19), P8-4 (group chats, section 18)
+and P8-5 (ask the chat, section 20) are implemented and tested.
 P5 (fine-tuning; toolchain and recipe in `docs/TRAINING.md`) is design only; the rest of P8 is described in `docs/ROADMAP.md`.
 How data moves from an export to a reply, with every file's format: `docs/DATA_FLOW.md`. Keep this file true. When a decision changes, edit it here and add a line to the decision log in `AGENTS.md`.
 
@@ -10,7 +10,7 @@ How data moves from an export to a reply, with every file's format: `docs/DATA_F
 
 1. **Import** a chat export (LINE for PC or phone, Telegram, WhatsApp; section 19) and save it as a *person* in a private folder, the vault.
 2. **Simulate**: pick a saved person, type a message, get the reply that person would plausibly send (core mode).
-   A switch can flip the direction ("suggest my own reply", secondary). Later: ask questions about a chat, chat statistics.
+   A switch can flip the direction ("suggest my own reply", secondary). Also: ask questions about a chat (section 20), chat statistics.
 3. Run on several Windows PCs with different hardware (different chat model per PC), keep private data out of git,
    and carry saved people between PCs (encrypted pack).
 
@@ -490,3 +490,30 @@ Rules every importer follows:
 Adding an app: a module with `name`, `version`, `sniff` and `parse`; invented samples in `tests/samples.py`; a format document; tests that
 the new importer gives 0 to the other formats and the others give 0 to it (`tests/test_telegram.py` and `tests/test_whatsapp.py` show how);
 the importer's name in the window's `FORMAT_NAMES` (`gui.py`).
+
+## 20. Ask the chat (`chatsim ask`, `ask.py`; P8-5, decision D42)
+
+The owner asks a question about a saved chat ("我們什麼時候去台南？"); the chat model answers from the chat's own messages.
+
+1. **Places.** Every two turns in a row inside a session is a place to look (the second turn names it). These are the
+   same passages the example index embeds (the two turns before each reply, section 6), so a person with an index needs
+   no second build: `ask` reads the stored vectors by place. Places without a vector (turns nobody replied to, or messages
+   imported after the last `index`) are found by shared words only.
+2. **Score.** By meaning: the cosine similarity of the question's vector and the place's vector, plus 0.3 x the shared-words
+   score, so exact names and places count. Without a usable index (none, another embedding model, the model missing):
+   shared words alone (TF-IDF over character pairs, as in `retrieve.py`), with the question words (什麼時候, 我們, what,
+   when, ...) left out and places below 35% of the best score dropped, so common words do not pull in unrelated parts.
+3. **Parts.** The best places, each widened to 4 turns before and after inside its session; parts never overlap; at most
+   3 (`--parts`), shown in time order with a header such as `[1] 2026-03-20（星期五）21:00 到 21:04` and one line per
+   bubble with the writer's name.
+4. **Answer.** A system prompt (`prompts.ask_system`, Chinese or English like the chat) tells the model to answer only from
+   the parts, briefly, to name the date, and to say so when the parts do not hold the answer. Temperature 0.3, at most 400
+   tokens, the chat model of this run. When no place shares anything with the question, the model is not asked.
+5. **Shown, never saved.** The window shows the answer and the parts under it; the terminal prints the dates of the parts
+   (`--show` prints them whole). Like `chat`, this is chat text for the owner (rule 1).
+
+Measured on an invented chat with qwen3:8b on this PC's CPU: a prompt of 230-330 tokens, an answer in 6-17 s with the model
+loaded (30 s for the first, 12 s of it loading).
+
+Person > Statistics… shows `chatsim stats` in the window (with a line saying who is "me", "them" or "member N"), now with
+the messages per hour of the day (`per_hour`, "busiest hours").

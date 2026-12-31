@@ -15,6 +15,7 @@ Short version:
    +--> chatsim export-finetune  -> datasets/<role>-<split>.jsonl + .meta.json   (fine-tuning input, P2)
    +--> chatsim index            -> index.sqlite                                 (vectors for example search, P4)
    +--> chatsim chat / gui / ui  -> prompt -> Ollama -> reply bubbles on screen  (nothing saved, P3/P7)
+   +--> chatsim ask              -> parts of the chat + question -> Ollama -> answer on screen (nothing saved, P8-5)
    +--> chatsim eval-generate    -> evals/candidates-*.jsonl -> chatsim eval-style (numbers on screen)
    +--> chatsim blind-test       -> evals/blind-tests.jsonl (scores only)
    +--> chatsim pack             -> one encrypted .cpack file for another PC (P6)
@@ -213,6 +214,23 @@ items(id, role, reply_ts, vector)
    Simplified characters are turned into Traditional ones; at most 5 bubbles.
 5. The bubbles are shown. **Nothing is sent to anyone** (rule 3) and the conversation is not saved: it lives in memory until the window,
    page or terminal closes.
+
+**Asking about a chat** (`chatsim ask`, Person > Ask about this chat…; `ask.py`, D42, DESIGN section 20) uses the same saved chat and the
+same index, but writes nothing: the question is compared with every two turns in a row (by the index's vectors when it is usable, else
+by shared words), the best three are widened to 4 turns before and after, and the chat model gets one user message with those parts and
+the question. From the invented trip chat of `tests/test_ask.py`:
+
+```
+[1] 2026-03-20（星期五）21:00 到 21:04
+小明：週六要不要去台南玩？
+小華：好啊～我想吃牛肉湯
+小明：那我們搭早上八點的高鐵
+小華：好，我來訂車票
+
+問題：我們什麼時候去台南？
+```
+
+The answer and the parts are shown to the owner; the parts carry real names, because only the owner sees them.
 
 ## 9. Evaluation (`eval-generate`, `eval-style`, `blind-test`; `metrics.py`)
 

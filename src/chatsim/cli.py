@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import __version__
+from .ask import PARTS, SEARCH_MODES, ask as ask_chat
 from .clean import REDACT_MODES
 from .dataset import (DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, MemberError, Person, bubble_text, iter_chats,
                       load_person, person_split)
@@ -545,6 +546,54 @@ def cmd_chat(args: argparse.Namespace) -> int:
     return run_chat(sim, args.mode, show_timing=args.timing)
 
 
+def cmd_ask(args: argparse.Namespace) -> int:
+    """Questions about a saved chat, answered from parts of it (P8-5, D42). Shows chat text: for the owner."""
+    if args.parts < 1:
+        raise CliError("--parts must be 1 or more")
+    vault = Vault(args.vault)
+    person = load_person(vault, args.person)
+    rt = resolve(vault, model=args.model)
+
+    def one(question: str) -> None:
+        streamed: List[str] = []
+
+        def on_text(piece: str) -> None:
+            if not streamed:
+                piece = piece.lstrip()
+            streamed.append(piece)
+            print(piece, end="", flush=True)
+
+        print("answer: ", end="", flush=True)
+        answer = ask_chat(vault, person, question, rt, k=args.parts, search=args.search, on_text=on_text)
+        print("" if streamed else answer.text)
+        if streamed:
+            print()
+        print(f"  ({answer.note}; {rt.chat_model})")
+        if answer.parts:
+            print("  from: " + "; ".join(text.split("\n", 1)[0] for text in answer.texts))
+        if args.show:
+            for text in answer.texts:
+                print()
+                print(text)
+        if args.timing and answer.result is not None:
+            print(f"  [{answer.result.timing()}]")
+
+    if args.question:
+        one(args.question)
+        return 0
+    print(f"Ask about {person.pid} with {rt.chat_model}: one question per line; an empty line or /quit ends. "
+          "Nothing is saved.")
+    while True:
+        try:
+            line = input("ask> ").strip()
+        except EOFError:
+            break
+        if not line or line in ("/quit", "/exit", "/q"):
+            break
+        one(line)
+    return 0
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
     every = str(args.member or "").strip().lower() == "all"
@@ -836,6 +885,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
     p.add_argument("--no-browser", action="store_true", help="only print the address")
     p.set_defaults(func=cmd_ui)
+
+    p = sub.add_parser("ask", parents=[common],
+                       help="ask a question about a saved chat; the answer comes from the chat's own messages (shows chat text)")
+    p.add_argument("person")
+    p.add_argument("question", nargs="?", help="the question; without it, questions are read one per line")
+    p.add_argument("--model", help="chat model tag for this run (default: settings, else the hardware tier)")
+    p.add_argument("--search", choices=SEARCH_MODES, default="auto",
+                   help="auto (by meaning with the example index when it is usable, else shared words), embedding, lexical")
+    p.add_argument("--parts", type=int, default=PARTS, help=f"parts of the chat given to the model (default {PARTS})")
+    p.add_argument("--show", action="store_true", help="also print the parts of the chat that the answer comes from")
+    p.add_argument("--timing", action="store_true", help="show the speed after each answer")
+    p.set_defaults(func=cmd_ask)
 
     p = sub.add_parser("index", parents=[common], help="build or update the embedding index of a saved person")
     p.add_argument("person")

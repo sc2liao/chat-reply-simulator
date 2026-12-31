@@ -38,7 +38,7 @@ chats are in Traditional Chinese.
 | P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO, blocked by Q3 (which PC has an NVIDIA GPU; this PC has none). Resource principle decided (D30). P5-1 drafted 2027-01-01: `docs/TRAINING.md` (D35), to be confirmed on the training PC | P2, P3, P4 |
 | P6 | Portability: encrypted person packs, per-PC settings | **DONE** (2026-12-31): P6-1 packs, P6-2 settings, P6-3 `docs/NEW_PC.md`, plus `chatsim setup` (D28); `chatsim uninstall` (D33, 2027-01-01) | P1 |
 | P7 | UI | **DONE**: local web page `chatsim ui` (D27, 2026-12-31); desktop window `chatsim gui` / `chatsim-gui.bat` with import, index, settings, packs and model management (D32, D34, 2027-01-01) | P3 |
-| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | P8-1 LINE phone importer **DONE** (2027-01-01, parser `line_phone-v1`, `docs/LINE_PHONE_FORMAT.md`); P8-3 Telegram and WhatsApp importers **DONE** (2027-01-01, D41, parsers `telegram_json-v1` and `whatsapp_txt-v1`; to be checked on a real export); P8-4 group chats **DONE** (2027-01-01, D37, DESIGN section 18); P8-5 detailed in the roadmap; the rest TODO | P1 |
+| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | P8-1 LINE phone importer **DONE** (2027-01-01, parser `line_phone-v1`, `docs/LINE_PHONE_FORMAT.md`); P8-3 Telegram and WhatsApp importers **DONE** (2027-01-01, D41, parsers `telegram_json-v1` and `whatsapp_txt-v1`; to be checked on a real export); P8-4 group chats **DONE** (2027-01-01, D37, DESIGN section 18); P8-5 ask the chat and statistics in the window **DONE** (2027-01-01, D42, DESIGN section 20); the rest TODO | P1 |
 
 To claim a task: change its status to `IN PROGRESS (<agent>, <date>)` here before you start; set `DONE (<date>)` when finished.
 P2 and P3 do not depend on each other and can run in parallel.
@@ -82,6 +82,7 @@ src/chatsim/
   hw.py                 (P3) RAM and NVIDIA VRAM detection, tier choice from config/tiers.json
   llm.py                (P3) Ollama client (native /api/chat and /api/embed, urllib, no proxy)
   retrieve.py           (P3/P4) example search: word overlap (TF-IDF) and the shared picker
+  ask.py                (P8-5) ask the chat: find the parts of a chat about a question, answer from them (D42)
   index.py              (P4) per-person embedding index (SQLite, vectors only, incremental)
   simulate.py           (P3/P4) prompt building, reply bubbles, the chat loop
   runtime.py            (P3/P4) settings + hardware -> models; which search each role uses; make_simulator
@@ -109,6 +110,7 @@ python run_chatsim.py import FILE --me "YOUR NAME" [--person ID] [--names "A,B"]
 python run_chatsim.py persons                                 # list saved people
 python run_chatsim.py members PERSON                          # member numbers and names (group chats: for --as); shows names, for the owner
 python run_chatsim.py stats PERSON [--json]                   # numbers about one chat
+python run_chatsim.py ask PERSON ["QUESTION"] [--show] [--parts 3] [--search auto|embedding|lexical] [--model TAG] [--timing]   # answer from the chat (shows chat text)
 python run_chatsim.py remove PERSON --yes                     # delete a saved person
 python run_chatsim.py note PERSON ["TEXT" | --clear]          # show or set the owner's note about a chat (goes into the prompts, D40)
 python run_chatsim.py where                                   # print the vault folder
@@ -129,7 +131,7 @@ python run_chatsim.py uninstall [--check] [--yes] [--ollama] [--data]   # remove
 git config core.hooksPath .githooks                           # once per clone: privacy check before each commit (setup does it)
 ```
 
-`chat`, `gui`, `ui`, `blind-test`, `note` and the files of `eval-generate` contain chat text (or the owner's note about a real person) on purpose: they are for the owner. Agents run them on invented data only (rule 1).
+`chat`, `gui`, `ui`, `ask`, `blind-test`, `note` and the files of `eval-generate` contain chat text (or the owner's note about a real person) on purpose: they are for the owner. Agents run them on invented data only (rule 1).
 Group chats (D37): `--as NAME` or `--as NUMBER` chooses the member to simulate in `chat`, `export-finetune`, `eval-style`, `eval-generate` and `blind-test`
 (needed for role `them`); `index` indexes every member unless `--as` names one. `sniff` and `members` print participant names (like `--me` needs), never message text.
 In `chat`, `/model [TAG]`, `/models` and `/examples [N]` change the model or the number of examples from the next reply on (D34).
@@ -143,7 +145,7 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 1. **Privacy.** Chat content is private data about the owner and the other person. Never commit, paste, print or send: exports, vault files, packs, adapters, datasets (`*.jsonl`), indexes, keys,
    or real names, quotes and numbers from any chat. Statistics about a real chat (message counts, who writes how much, reply delays, emoji habits) stay out of git and docs too: they describe real people.
    Tests, docs and fixtures use invented data only (`tests/samples.py`). Commands that manage data print counts and ids, never message text; keep it that way.
-   `chat`, `gui`, `ui`, `blind-test`, `note` and the output files of `eval-generate` hold chat text (or the owner's note about the person) by design, for the owner: agents run them on invented data only.
+   `chat`, `gui`, `ui`, `ask`, `blind-test`, `note` and the output files of `eval-generate` hold chat text (or the owner's note about the person) by design, for the owner: agents run them on invented data only.
 2. **Nothing leaves the PC without the owner's explicit OK.** The only network use is the local Ollama server and model downloads the owner asked for. No cloud APIs, no telemetry, no GPU rental, no company-managed cloud folders (OneDrive/SharePoint at work) for the vault or packs.
 3. **Never send messages for the owner.** The program shows suggestions and simulated replies; the owner sends.
 4. **Dependencies.** The core stays standard library only; optional features may use packages from `requirements.txt` (pinned, installed into `.venv` by `chatsim setup`). Before adding a package, record it in the register below and prefer MIT, BSD or Apache-2.0.
@@ -180,7 +182,9 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
   `Simulator.start_warm_up(role, done)` loads the models in the background when `preload` is on, `warm_up(role)` does it at once; a reply waits for a running warm-up (D38);
   `runtime.uses_index(note)` tells whether a `picker_factory` note means the embedding index;
   `llm.OllamaClient(url).chat/embed/list_models/model_details/loaded_models/pull/delete/unload`. Tests use `tests/stub_ollama.StubOllama`, never a real server.
-* **Window API** (D32, D34): `app.Core(vault)` holds what the window does, without Tk: `persons`, `open_conversation`, `set_model` (this run only), `make_default`,
+* **Ask** (D42): `ask.ask(vault, person, question, rt, k=3, search="auto", on_text=None)` -> `Answer` (text, `parts`, `texts` as given to the model, `search`, `note`);
+  `ask.find_parts` does the search alone. It reads the example index's vectors by spot (no index of its own, nothing written).
+* **Window API** (D32, D34): `app.Core(vault)` holds what the window does, without Tk: `persons`, `open_conversation`, `set_model` (this run only), `make_default`, `ask`, `stats_text`,
   `download`, `delete_model`, `free_memory`, `prepare_import`/`save_import`, `build_index`, `settings_rows`/`save_settings`, `export_pack`/`import_pack`.
   `catalog.catalog(client, rt)` lists installed and suggested models as `ModelEntry`. `gui.py` only shows the results; Tk objects are touched and freed by the main thread only.
 * **Index** (`index.sqlite`): tables `meta` (format, model, dim, query_turns, labels; `speakers` in a group) and `items` (id, role, reply_ts, vector); no text, no names.
@@ -258,6 +262,7 @@ Check the exact version's license when adding anything:
 | D39 | `index` saves each batch as soon as it is embedded: the newest replies of the simulated side first, the owner's (`me`) last. A stopped build (the window asks before closing; Ctrl+C; Ollama gone) keeps its work, and the next `index` goes on from there. | Embedding runs at about 5-9 texts per second on this PC's CPU (batch size and thread count made no difference), so a long chat takes about an hour; before, everything was written at the end and a stop lost it all. The newest replies are the most useful examples, and "simulate them" is the core mode (D1). |
 | D40 | Context lines after the system prompt, the same at chat time and in the datasets: the date and time (setting `time_in_prompt`, default true; fixed with the examples when they are kept per conversation; evaluation uses the held-out reply's time, datasets each reply's time) and the owner's note about the chat (`chatsim note`, Person > Note about this person…; `person.json` `"note"`, at most 500 characters; travels in packs; a pack merge takes it only when this PC has none). "Another reply" uses the temperature + 0.2 (at most 1.5). | The three small ideas of DESIGN section 6, built when the owner asked for everything that remains. Replies should fit the time of day and the relationship; the owner knows things the chat does not show. The time is fixed with the examples so that Ollama's prompt cache keeps working without a GPU (D24), and it goes after the system prompt so that the warm-up's prefix stays valid (D38). Datasets carry the same lines because a fine-tuned model must see the prompt it was trained with (D22). A slightly higher temperature makes a second answer differ more from the first. |
 | D41 | Telegram and WhatsApp importers (P8-3): Telegram Desktop's JSON export of one chat (`result.json`; a whole-account export is refused with advice) and WhatsApp's text export (Android and iPhone, English phone settings). Both follow the LINE rules: notices, service lines and forwarded or deleted messages are skipped and counted by type; non-text content keeps a kind (photo, sticker, video, call, file); a caption becomes a text message after its media. WhatsApp's date order (day or month first) is decided from the file (a number above 12, else the order in which the dates go forward); when both orders fit, `import` stops until `--date-order dmy|mdy` (the window asks), and the order is recorded with the import. The iPhone's invisible mark (U+200E) tells lines WhatsApp wrote from typed ones. A zip file is refused with advice to unzip it. | The roadmap's plan for P8-3. Built from the layouts the apps are known to write, without an export from the owner, so the first real export of each is checked with `sniff` and `import --dry-run`. Asking for the date order follows D16: a wrong guess would put every message on a wrong date, which spoils the time split and the de-duplication key. A caption is typed text, and LINE exports show text and photos as separate messages, so the person's words are kept the same way. |
+| D42 | Ask the chat (P8-5): `chatsim ask PERSON "QUESTION"` and Person > Ask about this chat… The question is compared with every two turns in a row of the chat; the best three matches are widened to the conversation around them (4 turns before and after, one session, never overlapping) and the chat model answers from those parts only, names their date, and says when they do not hold the answer; the parts are shown with the answer. By meaning, it reads the vectors of the example index (each stands for the two turns before a reply), plus 0.3 x shared words for exact names and places; without a usable index, shared words alone, leaving question words out and dropping matches below 35% of the best. Temperature 0.3, at most 400 tokens; nothing is saved. Person > Statistics… shows `chatsim stats` in the window, which now also counts messages per hour (busiest hours). | The roadmap's plan for P8-5 and R1's "ask questions about a chat". Reusing the index costs no second build, which takes long without a GPU (D39), and two-turn passages match a question better than long windows, while the model still reads the whole conversation around them. Showing the parts lets the owner check the answer. Checked with qwen3:8b on this CPU on an invented chat: the answers named the right date, and a question the chat cannot answer got "找不到" (not found). |
 
 ## 10. Open questions for the owner
 
@@ -290,6 +295,17 @@ Check the exact version's license when adding anything:
 4. If you must stop in the middle, write down exactly where you are in the handoff log (files touched, what works, what does not).
 
 ## 12. Handoff log (newest first)
+
+* **2027-01-01, Claude (sixth session, part 5): ask the chat, statistics in the window (P8-5, D42).**
+  * `ask.py`, `chatsim ask PERSON ["QUESTION"]` (a loop without a question; `--show` prints the parts), Person > Ask about this
+    chat… and Person > Statistics… in the window (`AskDialog`, `StatsDialog`, `Core.ask`, `Core.stats_text`); stats count
+    messages per hour (`per_hour`, "busiest hours"). DESIGN section 20 explains the search.
+  * Found by hand and fixed before the commit: word search picked parts that only shared question words (什麼); question
+    words are now left out of the word search, and matches far weaker than the best are dropped.
+  * Tests: `tests/test_ask.py` (9) and a window test; 387 tests green with the system Python (10 pack tests skipped).
+  * By hand, invented trip chat in a scratch vault, real Ollama, qwen3:8b on the CPU: by words and by meaning (index of 82
+    passages in 14 s), each answer named 2026-03-20; "她喜歡什麼顏色？" got "找不到". With the model loaded an answer took
+    6-17 s; the first one 30 s (12 s loading).
 
 * **2027-01-01, Claude (sixth session, part 4): Telegram and WhatsApp importers (P8-3, D41).**
   * `importers/telegram_json.py` (Telegram Desktop, one chat's `result.json`) and `importers/whatsapp_txt.py` (Android and iPhone layouts,

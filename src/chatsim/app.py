@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 from . import hw, pack
+from .ask import Answer, ask as ask_chat
 from .catalog import ModelEntry, catalog
 from .dataset import Person, load_person
 from .importing import ImportPlan, Sniff, prepare_import, save_import, sniff_file
@@ -25,6 +26,7 @@ from .runtime import QUERY_TURNS, Runtime, SetupError, index_for, make_simulator
 from .settings import LOCAL_HOSTS, SPEC, SettingsError, load_overrides, parse_value, set_value
 from .setup_pc import BLOCKED_HINT, System, find_ollama, ollama_start_command
 from .simulate import Conversation
+from .stats import compute_stats, format_stats
 from .store import Vault
 
 # Settings in the order the window shows them, with a plain label each.
@@ -219,6 +221,22 @@ class Core:
         return person.speaker_labels(labels(person.language()))
 
     # ------------------------------------------------------------ import and index
+    # ------------------------------------------------------------ ask the chat, numbers (P8-5, D42)
+    def ask(self, pid: str, question: str, on_text: Optional[Callable[[str], None]] = None) -> Answer:
+        """Answer a question from the parts of a saved chat about it, with the chat model of this run."""
+        return ask_chat(self.vault, load_person(self.vault, pid), question, self.rt, on_text=on_text)
+
+    def stats_text(self, pid: str) -> str:
+        """The numbers of `chatsim stats` (counts only, no message text), after a line that says who is who."""
+        person = load_person(self.vault, pid)
+        if person.is_group:
+            who = f"me = you ({person.me}); " + ", ".join(f"member{i} = {n}" for i, n in enumerate(person.members, 1))
+            numbers = compute_stats(person.messages, person.me, person.members)
+        else:
+            who = f"me = you ({person.me}), them = {person.other}"
+            numbers = compute_stats(person.messages, person.me, person.other)
+        return who + "\n\n" + format_stats(numbers)
+
     def sniff(self, path: Path, names: Optional[Sequence[str]] = None, date_order: Optional[str] = None) -> Sniff:
         return sniff_file(Path(path), names=names, date_order=date_order)
 

@@ -3,7 +3,8 @@
 Reads a chat export, saves the other person, and simulates how they would reply, with a local AI model (Ollama) on your own PC.
 **Status:** setup and uninstall scripts, importing (LINE PC and phone exports, Telegram and WhatsApp exports, chats of two and group chats),
 saving people, chat statistics,
-simulated chat (desktop window, web page and terminal), changing the model while it runs, example search, evaluation, per-PC settings and
+simulated chat (desktop window, web page and terminal), asking questions about a chat, changing the model while it runs, example search,
+evaluation, per-PC settings and
 encrypted packs to move people to another PC work.
 Fine-tuning comes next (see `docs/ROADMAP.md`; the plan is in `docs/TRAINING.md`).
 Developers and other agents: start with `AGENTS.md`. Setting up another PC: `docs/NEW_PC.md`. Questions: `docs/FAQ.md`.
@@ -82,6 +83,15 @@ answers with a little more variety than the first try. `chatsim.bat doctor` show
 **A note about the person** helps the replies fit: who they are to you, their age, how they usually talk. Window: Person > Note about this person…;
 terminal: `chatsim.bat note PERSON "大學同學，講話很直接"` (show it with `chatsim.bat note PERSON`, remove it with `--clear`). The prompt also
 tells the model the date and time, so a reply fits the time of day (setting `time_in_prompt`).
+
+## Ask about a chat
+
+Ask a question about a saved chat, for example "我們什麼時候去台南？" (when did we go to Tainan?). In the window: choose the person,
+then Person > **Ask about this chat…**. In a terminal: `chatsim.bat ask PERSON "我們什麼時候去台南？"` (add `--show` to print the parts of
+the chat, or leave the question out to ask several in a row). chatsim finds the parts of the chat that match the question (by meaning
+when the example index is built, otherwise by shared words), the chat model answers only from them and names their date, and you see
+the parts under the answer, so you can check it. When the chat does not say, the answer says so. Nothing is saved.
+Person > **Statistics…** shows the numbers about a chat: messages per month, the busiest hours of the day, reply delays.
 
 ## Faster or better replies: change the model
 

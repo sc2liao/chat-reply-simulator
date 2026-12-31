@@ -166,6 +166,29 @@ class GuiTests(unittest.TestCase):
         dialog.destroy()
         self.assertEqual(self.errors, [])
 
+    def test_ask_and_statistics_dialogs(self):
+        app = self.make_app()
+        self.ready(app)
+        dialog = app.open_ask()
+        dialog.withdraw()
+        dialog.question.insert(0, "晚餐要吃什麼？")
+        dialog.ask()
+        self.pump(lambda: dialog.answered is not None)
+        self.assertEqual(dialog.answer.get("1.0", "end").strip(), "好啊～\n你呢？")       # the stub's answer
+        parts = dialog.parts.get("1.0", "end")
+        self.assertTrue(parts.startswith("[1] "))
+        self.assertIn("晚餐要吃什麼？", parts)
+        self.assertIn("searched by shared words", dialog.status.cget("text"))
+        self.assertIn("stub-chat:1b", app.loaded)
+        stats = app.open_stats()
+        stats.withdraw()
+        self.pump(lambda: stats.shown.startswith("me = you"))
+        self.assertIn(f"them = {OTHER}", stats.shown)
+        self.assertIn("busiest hours: ", stats.shown)
+        dialog.destroy()
+        stats.destroy()
+        self.assertEqual(self.errors, [])
+
     def test_import_dialog_asks_for_the_date_order(self):
         unclear = self.dir / "whatsapp.txt"
         unclear.write_text(SAMPLE_WHATSAPP_AMBIGUOUS, encoding="utf-8")

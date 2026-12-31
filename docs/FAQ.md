@@ -39,6 +39,12 @@ In the window, choose the file: "A group chat" is ticked by itself when more tha
 Then choose the member to simulate in the box next to the title, or `chatsim.bat chat family --as NAME` (or `--as 2`; `chatsim.bat members family`
 lists the numbers).
 
+**Can I ask questions about a chat?**
+Yes: Person > Ask about this chat… in the window, or `chatsim.bat ask PERSON "我們什麼時候去台南？"`. The answer comes only from the
+parts of the chat that match the question, and you see those parts with their dates, so you can check it. Build the index first for
+better matches (questions worded differently from the chat); without it chatsim looks for shared words. A short, concrete question
+works best (a place, a name, an event). It shows chat text, like the chat itself, and saves nothing.
+
 **Where is my data? Is anything sent to the internet?**
 In the vault: `%LOCALAPPDATA%\chatsim` (`chatsim where` prints it; the window: File > Open the data folder). Nothing is sent anywhere: chatsim talks
 only to Ollama on this PC. The internet is used only to download Ollama and models, and only after you say yes. chatsim never sends a message

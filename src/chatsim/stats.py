@@ -60,6 +60,7 @@ def compute_stats(messages: Sequence[Message], me: str, other: Union[str, Sequen
         return float(statistics.median(vals)) if vals else 0.0
 
     per_month = Counter(m.ts[:7] for m in msgs)
+    per_hour = Counter(m.ts[11:13] for m in msgs)
     out: Dict[str, Any] = {
         "messages": len(msgs),
         "by_sender": by_sender,
@@ -68,6 +69,7 @@ def compute_stats(messages: Sequence[Message], me: str, other: Union[str, Sequen
         "last": msgs[-1].ts if msgs else None,
         "active_days": len({m.ts[:10] for m in msgs}),
         "per_month": dict(sorted(per_month.items())),
+        "per_hour": dict(sorted(per_hour.items())),
         "text_chars": {k: _length_stats(lengths[k]) for k in keys},
         "emoji_messages": emoji,
         "turns": len(turns),
@@ -95,6 +97,8 @@ def format_stats(s: Dict[str, Any]) -> str:
         f"by sender: {pair(s['by_sender'])}",
         f"range: {first} .. {last}  ({s['active_days']} active days)",
         "per month: " + ", ".join(f"{k} {v}" for k, v in s["per_month"].items()),
+        "busiest hours: " + (", ".join(f"{h}:00-{h}:59 {n}" for h, n in
+                                       sorted(s.get("per_hour", {}).items(), key=lambda kv: (-kv[1], kv[0]))[:3]) or "-"),
         "text length (characters): "
         + " | ".join(f"{who} mean {tc[who]['mean']} median {tc[who]['median']:g} p90 {tc[who]['p90']:g}" for who in tc),
         f"messages containing emoji: {pair(s['emoji_messages'])}",

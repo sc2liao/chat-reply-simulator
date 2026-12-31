@@ -162,7 +162,7 @@ downloads and removals only after a question; closing frees only chatsim's model
 | P8-2 | LINE PC export in other interface languages (Chinese): needs a sample. |
 | P8-3 | Telegram JSON (`result.json`) and WhatsApp `.txt` importers. **DONE (2027-01-01)**, D41; formats in `docs/TELEGRAM_FORMAT.md` and `docs/WHATSAPP_FORMAT.md`. The owner checks one real export of each with `sniff` and `import --dry-run`. |
 | P8-4 | Group chats: more than two participants; "simulate member X" with the others as context. **DONE (2027-01-01)**, D37, DESIGN section 18. Whole-group simulation (who writes next) is not built. |
-| P8-5 | "Ask the chat": questions answered from a person's history using the retrieval index; chat insights. |
+| P8-5 | "Ask the chat": questions answered from a person's history using the retrieval index; chat insights. **DONE (2027-01-01)**, D42, DESIGN section 20. |
 | P8-6 | Linux check: paths, `nvidia-smi`, run the tests on Linux. Needs a Linux PC, or WSL on Windows (new software: the owner's OK first). |
 
 Details (written 2027-01-01, before any code; adjust them while building):
@@ -221,7 +221,10 @@ no message text in any output, an importer `version`); the owner checks one real
 * Tests: `tests/test_groups.py` (import, members, prompts, datasets, index without names, stats, CLI, window logic, web page) and a window
   test in `tests/test_gui.py`; checked by hand with the real Ollama on the invented group (index 12 s, replies in the member's own words).
 
-**P8-5 Ask the chat**
+**P8-5 Ask the chat** (DONE 2027-01-01. As built: the vectors of the example index serve the search, each standing for the two turns
+before a reply, so there is no second index; a match is widened to 4 turns before and after; shared words add 0.3 to the
+meaning score, and without an index they decide alone, leaving question words out. Insights: Person > Statistics… in the window,
+and `stats` now counts messages per hour. Checked by hand with qwen3:8b on the invented trip chat in `tests/test_ask.py`.)
 * `chatsim ask PERSON "QUESTION"` and an Ask tab in the window. The question is embedded and compared with windows of the chat (about 10 turns each,
   stored as vectors without text, like the index, D25); the best windows are read from `messages.jsonl` with their dates and given to the chat model,
   which answers and names the dates it used. Without an index, word-overlap search finds the windows (as in route A).
