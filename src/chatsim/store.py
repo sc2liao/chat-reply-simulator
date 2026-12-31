@@ -83,6 +83,18 @@ def _atomic_write(path: Path, data: str) -> None:
     os.replace(tmp, path)
 
 
+def write_text_file(path: Path, data: str) -> None:
+    """Create the parent folders (owner-only where supported) and write `data` atomically, UTF-8 with \\n."""
+    _private_dir(path.parent)
+    _atomic_write(path, data)
+
+
+def inside_git_worktree(path: Path) -> bool:
+    """True if `path` lies inside a git working tree (a folder above it has .git). Private files must not go there."""
+    p = Path(path).resolve()
+    return any((parent / ".git").exists() for parent in [p, *p.parents])
+
+
 class Vault:
     def __init__(self, root: Union[str, "os.PathLike[str]", None] = None):
         self.root = Path(root) if root else default_vault_path()
@@ -98,6 +110,22 @@ class Vault:
 
     def exists(self, pid: str) -> bool:
         return (self.person_dir(pid) / "person.json").is_file()
+
+    def person_path(self, pid: str, *parts: str) -> Path:
+        """A path inside a saved person's folder, e.g. person_path(pid, "datasets", "x.jsonl")."""
+        if not self.exists(pid):
+            raise StoreError(f"No saved person '{pid}'. Run `chatsim persons` to list them.")
+        base = self.person_dir(pid)
+        path = base.joinpath(*parts)
+        if base.resolve() not in path.resolve().parents:
+            raise StoreError("Refusing a path outside the person's folder.")
+        return path
+
+    def write_person_file(self, pid: str, parts: Sequence[str], data: str) -> Path:
+        """Write a file inside a saved person's folder (folders created as needed); returns its path."""
+        path = self.person_path(pid, *parts)
+        write_text_file(path, data)
+        return path
 
     # ---------------------------------------------------------------- reading
     def list_persons(self) -> List[Dict[str, Any]]:

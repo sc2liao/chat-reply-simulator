@@ -28,7 +28,7 @@ owner's real export (2026-12-31), **all three DONE 2026-12-31** (D18-D21: parser
 
 ---
 
-## P2 Datasets and evaluation (no model needed)
+## P2 Datasets and evaluation (no model needed) - DONE (2026-12-31)
 
 Goal: a trustworthy way to measure replies, and the training file format for fine-tuning.
 

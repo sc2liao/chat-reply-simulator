@@ -9,7 +9,7 @@ import _path  # noqa: F401
 from chatsim.cli import main
 from chatsim.importers import IMPORTERS, parser_id
 from chatsim.store import Vault
-from samples import ME, OTHER, SAMPLE_LINE_PC, SAMPLE_LINE_PC_EVENTS
+from samples import ME, ME_LINES, OTHER, SAMPLE_LINE_PC, SAMPLE_LINE_PC_EVENTS, THEM_LINES, synthetic_line_pc
 
 
 def run(*argv):
@@ -260,6 +260,76 @@ class CliTests(unittest.TestCase):
         combined = out1 + out2 + out3
         for fragment in ("早安", "今天要幹嘛", "好喔", "第一行", "example.com"):
             self.assertNotIn(fragment, combined)
+
+    def import_synthetic(self):
+        export = self.dir / "synthetic.txt"
+        export.write_text(synthetic_line_pc(), encoding="utf-8")
+        code, out, err = run("import", export, "--me", ME, "--vault", self.vault)
+        self.assertEqual((code, err), (0, ""), out)
+        return out
+
+    def assert_no_chat_text(self, text):
+        for line in ME_LINES + THEM_LINES:
+            self.assertNotIn(line, text)
+
+    def test_export_finetune_writes_into_the_vault(self):
+        self.import_synthetic()
+        code, out, err = run("export-finetune", OTHER, "--vault", self.vault)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("wrote ", out)
+        self.assert_no_chat_text(out)
+        path = Vault(self.vault).person_path(OTHER, "datasets", "them-train.jsonl")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertGreater(len(lines), 10)
+        chat = json.loads(lines[0])["messages"]
+        self.assertEqual(chat[0]["role"], "system")
+        self.assertEqual(chat[-1]["role"], "assistant")
+        meta = json.loads(path.with_name("them-train.meta.json").read_text(encoding="utf-8"))
+        self.assertEqual((meta["role"], meta["split"], meta["counts"]["written"]), ("them", "train", len(lines)))
+        self.assertEqual(meta["language"], "zh-Hant")
+
+        code, out, _ = run("export-finetune", OTHER, "--vault", self.vault, "--role", "me", "--split", "test")
+        self.assertEqual(code, 0)
+        self.assertTrue(Vault(self.vault).person_path(OTHER, "datasets", "me-test.jsonl").is_file())
+
+    def test_export_refuses_a_git_working_tree(self):
+        self.import_synthetic()
+        repo = self.dir / "somerepo"
+        (repo / ".git").mkdir(parents=True)
+        code, _, err = run("export-finetune", OTHER, "--vault", self.vault, "--out", repo / "data" / "x.jsonl")
+        self.assertEqual(code, 2)
+        self.assertIn("git working tree", err)
+        self.assertFalse((repo / "data").exists())
+        outside = self.dir / "elsewhere" / "x.jsonl"
+        code, _, _ = run("export-finetune", OTHER, "--vault", self.vault, "--out", outside)
+        self.assertEqual(code, 0)
+        self.assertTrue(outside.is_file())
+
+    def test_eval_style(self):
+        self.import_synthetic()
+        run("export-finetune", OTHER, "--vault", self.vault, "--split", "test")
+        real = Vault(self.vault).person_path(OTHER, "datasets", "them-test.jsonl")
+        code, out, err = run("eval-style", OTHER, "--vault", self.vault, "--candidates", real, "--json")
+        self.assertEqual((code, err), (0, ""))
+        report = json.loads(out)
+        self.assertEqual(report["distance_to_real"]["candidates"], 0.0)   # the real replies themselves
+        self.assertIn("random real", report["distance_to_real"])
+
+        cand = self.dir / "cand.jsonl"
+        cand.write_text('{"reply": "這是一個很長很長而且完全不像對方會說的回覆內容。"}\n', encoding="utf-8")
+        code, out, _ = run("eval-style", OTHER, "--vault", self.vault, "--candidates", cand)
+        self.assertEqual(code, 0)
+        self.assertIn("style distance", out)
+        self.assert_no_chat_text(out)
+        self.assertNotIn("完全不像", out)
+
+    def test_eval_style_rejects_a_bad_candidates_file(self):
+        self.import_synthetic()
+        bad = self.dir / "bad.jsonl"
+        bad.write_text('{"text": "no reply key"}\n', encoding="utf-8")
+        code, _, err = run("eval-style", OTHER, "--vault", self.vault, "--candidates", bad)
+        self.assertEqual(code, 2)
+        self.assertIn('"reply"', err)
 
     def test_usage_error_exits(self):
         with contextlib.redirect_stderr(io.StringIO()):

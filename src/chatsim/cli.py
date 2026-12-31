@@ -8,16 +8,25 @@ import argparse
 import codecs
 import hashlib
 import json
+import random
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__
 from .clean import REDACT_MODES, assign_seq, redact_messages, redaction_profile
+from .dataset import DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, bubble_text, iter_chats, load_person, person_split
 from .importers import IMPORTERS, ImporterError, detect, parser_id
+from .metrics import style_distance, style_metrics
 from .models import KIND_EMPTY
+from .prompts import ROLES
 from .stats import compute_stats, format_stats
-from .store import StoreError, Vault, slugify
+from .store import StoreError, Vault, inside_git_worktree, slugify, write_text_file
+
+
+class CliError(Exception):
+    """A problem with the command's input. The message is safe to show (no chat content)."""
 
 
 def _setup_stdio() -> None:
@@ -237,6 +246,131 @@ def cmd_where(args: argparse.Namespace) -> int:
     return 0
 
 
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _private_output(path: Path) -> Path:
+    """Refuse to write private data (datasets, candidates) into a git working tree such as this program's folder."""
+    if inside_git_worktree(path):
+        raise CliError(
+            f"Refusing to write private chat data into a git working tree ({path}). "
+            "Leave out --out to write into the vault, or choose a folder outside any repository."
+        )
+    return path
+
+
+def cmd_export_finetune(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    person = load_person(vault, args.person)
+    train, test, cutoff = person_split(person, args.role, args.context_turns, args.test_fraction)
+    chosen = {"train": train, "test": test, "all": train + test}[args.split]
+    language = person.language()
+    chats = list(iter_chats(chosen, person.name_of(args.role), args.role, language))
+    data = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in chats)
+    name = f"{args.role}-{args.split}"
+    if args.out:
+        out = _private_output(Path(args.out))
+        write_text_file(out, data)
+    else:
+        out = vault.write_person_file(person.pid, ["datasets", name + ".jsonl"], data)
+    manifest = {
+        "format": "chat-messages-v1",
+        "person": person.pid,
+        "role": args.role,
+        "split": args.split,
+        "context_turns": args.context_turns,
+        "test_fraction": args.test_fraction,
+        "test_period_from": cutoff,
+        "counts": {"train": len(train), "test": len(test), "written": len(chats)},
+        "language": language,
+        "parser": person.meta.get("parser"),
+        "redaction_profile": person.meta.get("redaction_profile"),
+        "sha256": hashlib.sha256(data.encode("utf-8")).hexdigest(),
+        "created": _now(),
+        "chatsim": __version__,
+    }
+    write_text_file(out.with_name(out.name.rsplit(".", 1)[0] + ".meta.json"), json.dumps(manifest, indent=2) + "\n")
+    print(f"exchanges: {len(train) + len(test)} (train {len(train)}, test {len(test)}; "
+          f"test period from {str(cutoff or '-')[:10]})")
+    print(f"wrote {len(chats)} chats (split {args.split}, role {args.role}, language {language}) to {out}")
+    return 0
+
+
+def read_candidates(path: Path) -> List[List[str]]:
+    """Candidate replies from a JSONL file: {"reply": "bubble 1\\nbubble 2"} per line, or chat records
+    ({"messages": [...]}, the last assistant message is the reply). Returns a list of bubble lists."""
+    out: List[List[str]] = []
+    with open(path, "r", encoding="utf-8", newline="\n") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                raise CliError(f"{path.name} line {n} is not JSON.") from None
+            reply = obj.get("reply") if isinstance(obj, dict) else None
+            if reply is None and isinstance(obj, dict) and isinstance(obj.get("messages"), list):
+                last = [m for m in obj["messages"] if isinstance(m, dict) and m.get("role") == "assistant"]
+                reply = last[-1].get("content") if last else None
+            if not isinstance(reply, str):
+                raise CliError(f'{path.name} line {n} has no "reply" text.')
+            out.append([b for b in (x.strip() for x in reply.split("\n")) if b])
+    return out
+
+
+_METRIC_LABELS = (
+    ("replies", "replies"),
+    ("chars_median", "characters, median"),
+    ("chars_mean", "characters, mean"),
+    ("chars_p90", "characters, 90th percentile"),
+    ("bubbles_mean", "bubbles per reply"),
+    ("multi_bubble_share", "share with 2+ bubbles"),
+    ("emoji_share", "share with emoji"),
+    ("sticker_share", "share with a sticker"),
+    ("ends_question_share", "ends with ?"),
+    ("ends_exclaim_share", "ends with !"),
+    ("ends_period_share", "ends with a full stop"),
+    ("ends_tilde_share", "ends with ~"),
+    ("ends_ellipsis_share", "ends with ..."),
+    ("ends_plain_share", "ends without punctuation"),
+    ("comma_share", "share with a comma"),
+    ("laugh_share", "share with laughing (哈哈, XD)"),
+    ("traditional_share", "Traditional share of script-specific characters"),
+)
+
+
+def cmd_eval_style(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    person = load_person(vault, args.person)
+    train, test, cutoff = person_split(person, args.role, args.context_turns, args.test_fraction)
+    if not test:
+        raise CliError("Not enough replies for a test set. Import more of the chat or raise --test-fraction.")
+    candidates = read_candidates(Path(args.candidates))
+    if not candidates:
+        raise CliError("The candidates file has no replies.")
+    real = [[bubble_text(b) for b in e.reply.bubbles] for e in test]
+    pool = [[bubble_text(b) for b in e.reply.bubbles] for e in train]
+    baseline = random.Random(args.seed).sample(pool, min(len(real), len(pool)))
+    columns = {"real": style_metrics(real), "candidates": style_metrics(candidates)}
+    if baseline:
+        columns["random real"] = style_metrics(baseline)
+    distances = {k: style_distance(v, columns["real"]) for k, v in columns.items() if k != "real"}
+    if args.json:
+        print(json.dumps({"person": person.pid, "role": args.role, "test_period_from": cutoff,
+                          "metrics": columns, "distance_to_real": distances}, indent=2))
+        return 0
+    print(f"person: {person.pid}  role: {args.role}  test period from {str(cutoff)[:10]}")
+    print("real = the person's replies in the test period; random real = replies from before it, chosen at random")
+    print(f"{'metric':<50}" + "".join(f"{k:>14}" for k in columns))
+    for key, label in _METRIC_LABELS:
+        print(f"{label:<50}" + "".join(f"{columns[k][key]:>14g}" for k in columns))
+    print("style distance to the real replies (0 = same style, lower is closer): "
+          + ", ".join(f"{k} {v:g}" for k, v in distances.items()))
+    return 0
+
+
 # ------------------------------------------------------------------ parser
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
@@ -280,6 +414,30 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("where", parents=[common], help="print the vault folder")
     p.set_defaults(func=cmd_where)
+
+    split = argparse.ArgumentParser(add_help=False)
+    split.add_argument("--context-turns", type=int, default=DEFAULT_CONTEXT_TURNS,
+                       help=f"turns before the reply used as context (default {DEFAULT_CONTEXT_TURNS})")
+    split.add_argument("--test-fraction", type=float, default=DEFAULT_TEST_FRACTION,
+                       help=f"newest share of the replies kept for testing (default {DEFAULT_TEST_FRACTION})")
+
+    p = sub.add_parser("export-finetune", parents=[common, split],
+                       help="write a chat-format JSONL dataset for fine-tuning (into the vault)")
+    p.add_argument("person")
+    p.add_argument("--role", choices=ROLES, default="them",
+                   help="who replies: them = simulate the person (default), me = suggest your reply")
+    p.add_argument("--split", choices=["train", "test", "all"], default="train", help="which part (default train)")
+    p.add_argument("--out", help="output file (default: <vault>/persons/<id>/datasets/<role>-<split>.jsonl)")
+    p.set_defaults(func=cmd_export_finetune)
+
+    p = sub.add_parser("eval-style", parents=[common, split],
+                       help="compare the style of candidate replies with the person's real held-out replies")
+    p.add_argument("person")
+    p.add_argument("--candidates", required=True, help='JSONL file: {"reply": "..."} per line, or chat records')
+    p.add_argument("--role", choices=ROLES, default="them", help="whose replies to compare (default them)")
+    p.add_argument("--seed", type=int, default=0, help="seed for the random-real-reply baseline (default 0)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(func=cmd_eval_style)
     return parser
 
 
@@ -288,7 +446,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (ImporterError, StoreError, OSError) as exc:
+    except (ImporterError, StoreError, CliError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

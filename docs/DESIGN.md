@@ -148,11 +148,27 @@ Every version is evaluated on a time-based hold-out (the most recent part of the
 * Test data is invented. The CLI prints counts and ids, never message text (there is a test for it).
 * The vault folder is created with owner-only permissions where the OS supports it.
 
-## 11. Evaluation (P2)
+## 11. Evaluation and datasets (P2, `dataset.py`, `metrics.py`, `prompts.py`)
 
-* **Time split**: the most recent ~10% of exchanges (by time) are the test set; never train or index them for evaluation runs.
-* **Style metrics** between generated replies and the real held-out replies: length distribution, bubbles per reply, emoji rate, punctuation habits, Traditional vs Simplified character share.
-* **Baselines**: a random real reply from the same person; retrieval-only nearest neighbour reply (after P4).
+* **Time split** (`dataset.time_split`): the replies are ordered by the time their turn starts; the newest ~10% (`--test-fraction`) are the test set.
+  Replies that start in the cutoff minute all go to the test set, so every test reply is later than every training reply. Deterministic.
+  Never train on the test set, and evaluation runs never use it as retrieval examples (P4 searches only exchanges before the cutoff).
+* **Chat records** (`dataset.to_chat`, `chatsim export-finetune`): `{"messages": [system, user, assistant, ..., assistant]}` per line.
+  The one who replies is `assistant` (role `them`: the saved person; role `me`: the owner), the other side `user`. Turns of the same side in a row
+  are joined with a newline and context that starts with the replying side is dropped, so messages alternate and start with `user`
+  (fine-tuning tools and chat templates expect that). Bubbles are joined with a newline, line breaks inside a bubble become spaces (D10).
+  Files go to `<vault>/persons/<id>/datasets/<role>-<split>.jsonl` with a `.meta.json` next to it (parameters, counts, parser,
+  redaction profile, sha256 of the data). `--out` may point elsewhere, but never into a git working tree (decision D23).
+* **System prompt** (`prompts.py`): one text per role and language, used both for datasets and at chat time, so a fine-tuned model sees the
+  prompt it was trained with. The language comes from the person's messages: mostly Chinese in Traditional characters gives the Traditional
+  Chinese prompt (it asks for 繁體中文, 台灣用語), anything else an English prompt that asks to answer in the language of the conversation (decision D22).
+* **Style metrics** (`metrics.style_metrics`, `chatsim eval-style`): characters per reply (median, mean, 90th percentile; redaction tokens and
+  `[sticker]`-style placeholders are not typed text), bubbles per reply, share of replies with 2+ bubbles, emoji, a sticker, a comma, laughing
+  (哈哈, XD), how the last bubble ends (?, !, full stop, ~, ..., nothing), and the Traditional share of script-specific characters
+  (a built-in list of character pairs, only pairs whose Simplified form is not used in Taiwanese text).
+  **Style distance** = mean over those metrics of the difference to the real replies (relative for sizes, absolute for shares); 0 = same style.
+* **Baselines**: random real replies of the same person from before the test period (`eval-style` shows them next to the candidates: the
+  distance a *real* reply of this person reaches in the wrong context); retrieval-only nearest-neighbour reply (after P4).
 * **Blind test**: the owner (or an LLM judge, labelled as such) tries to tell real from generated replies for the same context. This is the final word.
 
 ## 12. Reference chat (what it taught the design)

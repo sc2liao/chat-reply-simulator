@@ -31,7 +31,7 @@ chats are in Traditional Chinese.
 | Phase | What | Status | Needs |
 |---|---|---|---|
 | P1 | Foundation: LINE PC importer, redaction, vault, stats, CLI, tests | **DONE** (2026-12-30; review fixes and real-export check 2026-12-31; follow-ups P1-F1 to P1-F3 DONE 2026-12-31: parser `line_pc-v3`, redaction `standard-v2`) | - |
-| P2 | Datasets and evaluation (time split, fine-tune export, style metrics) | IN PROGRESS (Claude, 2026-12-31) | P1 |
+| P2 | Datasets and evaluation (time split, fine-tune export, style metrics) | **DONE** (2026-12-31) | P1 |
 | P3 | Runtime: Ollama client, hardware tiers, `doctor`, chat REPL baseline | IN PROGRESS (Claude, 2026-12-31) | P1 |
 | P4 | Retrieval: per-person embedding index, few-shot prompts, blind test | IN PROGRESS (Claude, 2026-12-31) | P2, P3 |
 | P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO | P2, P3, P4 |
@@ -60,8 +60,11 @@ src/chatsim/
   models.py             Message, Turn, Exchange
   importers/            one module per chat app + registry (base.py = contract)
   clean.py              redaction, seq numbering, bursts, sessions, exchanges
-  store.py              the vault: persons/<id>/{person.json, messages.jsonl}
+  store.py              the vault: persons/<id>/{person.json, messages.jsonl, datasets/, ...}
   stats.py              numbers about a chat
+  dataset.py            (P2) exchanges per role, time split, chat-format records for fine-tuning
+  metrics.py            (P2) style metrics, style distance, Traditional/Simplified character pairs
+  prompts.py            (P2) system prompts per role and language (shared by datasets and the runtime)
   cli.py                argparse commands
 tests/                  unittest, invented data only (samples.py)
 ```
@@ -78,6 +81,8 @@ python run_chatsim.py persons                                 # list saved peopl
 python run_chatsim.py stats PERSON [--json]                   # numbers about one chat
 python run_chatsim.py remove PERSON --yes                     # delete a saved person
 python run_chatsim.py where                                   # print the vault folder
+python run_chatsim.py export-finetune PERSON [--role them|me] [--split train|test|all] [--context-turns 4] [--test-fraction 0.1] [--out FILE]
+python run_chatsim.py eval-style PERSON --candidates FILE [--role them|me] [--json]   # style of candidate vs real held-out replies
 git config core.hooksPath .githooks                           # once per clone: privacy check before each commit
 ```
 
@@ -153,6 +158,8 @@ Runtime: none (Python standard library). Planned, none added yet; check the exac
 | D19 | Redaction `standard-v2`: a bare domain counts only in lower case with a common ending (`.com`, `.tw`, ...) or with a path (`youtu.be/abc`); spaces inside a digit run count only for phone-like (starts with 0 or follows `+`) or card-like (groups of four) runs. | P1-F2: `ok.me too`, `Apple.TV` and `100 200 300` were masked. Phone, card and account numbers and real links are still masked (tests). |
 | D20 | `import` reports "new person" or "adds to the saved person"; it stops when at least 3 of the file's messages fall in the saved period but fewer than half of those are saved (`--person NEW_ID` or `--merge` to go on). Dry runs run every check. | P1-F1: a different contact with the same display name was merged silently. An export of the same chat repeats the saved messages in the shared period; another chat does not. |
 | D21 | A reply must contain typed text after removing redaction tokens (`models.has_own_text`): a message that was only a link does not count as a reply; emoji and "?" do. | Link-only messages become `<URL>`; as example replies they would teach the model to answer with `<URL>`. |
+| D22 | One system prompt per role and language lives in `prompts.py` and is used by datasets and the runtime; the language is detected from the person's messages (Traditional Chinese -> a Chinese prompt asking for 繁體中文/台灣用語, otherwise an English prompt "answer in the language of the conversation"). Chat records alternate user/assistant and start with the user. | A fine-tuned model must see the prompt it was trained with. Q5 (other languages) stays open, but nothing is hard-wired to Chinese. Alternation is what most fine-tuning tools and chat templates require. |
+| D23 | Dataset and candidate files are written into the person's vault folder by default; `--out` is refused inside any git working tree. Time split: replies in the cutoff minute go to the test set. | Rule 1 (private data never in git), and "every test reply is later than every training reply" holds even with same-minute replies. |
 
 ## 10. Open questions for the owner
 

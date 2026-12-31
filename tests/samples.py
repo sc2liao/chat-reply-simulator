@@ -3,9 +3,40 @@
 Everything here is invented. NEVER paste real chat content (names, quotes,
 numbers) into tests, docs or fixtures - see AGENTS.md, rule 1.
 """
+import random
+from datetime import date, timedelta
 
 ME = "小明"
 OTHER = "小華"
+
+# Invented phrases for synthetic_line_pc: "me" writes longer questions, "them" short replies with ～ and 哈哈.
+ME_LINES = ("今天好累喔，你呢？", "晚餐要吃什麼？", "你現在在幹嘛？", "明天要上班嗎？", "週末要不要去看電影？",
+            "我到家了", "你有看到那個新聞嗎？", "外面下雨了耶", "好想睡覺", "等一下打給你可以嗎？")
+THEM_LINES = ("還好吧", "吃麵好了～", "在看劇", "要啊", "好啊～", "辛苦了", "有看到", "記得帶傘", "早點睡",
+              "好喔", "哈哈哈", "真的假的", "可以啊～", "我也是")
+
+
+def synthetic_line_pc(days=12, seed=7, start=date(2026, 3, 2)):
+    """An invented LINE PC export: `days` days, a few exchanges each evening, deterministic for a seed.
+
+    "them" (OTHER) answers 1 minute later with 1-2 short bubbles, sometimes a sticker; "me" (ME) opens.
+    """
+    rng = random.Random(seed)
+    weekdays = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+    out = []
+    for d in range(days):
+        day = start + timedelta(days=d)
+        out.append(f"{day:%Y.%m.%d} {weekdays[day.weekday()]}")
+        minute = 20 * 60 + rng.randrange(0, 30)
+        for _ in range(rng.randrange(3, 6)):
+            hh, mm = divmod(minute, 60)
+            out.append(f"{hh:02d}:{mm:02d} {ME} {rng.choice(ME_LINES)}")
+            hh, mm = divmod(minute + 1, 60)
+            out.append(f"{hh:02d}:{mm:02d} {OTHER} {rng.choice(THEM_LINES)}")
+            if rng.random() < 0.4:
+                out.append(f"{hh:02d}:{mm:02d} {OTHER} {rng.choice(THEM_LINES + ('Stickers',))}")
+            minute += rng.randrange(5, 15)
+    return "\n".join(out) + "\n"
 
 # LINE PC export style, CRLF line endings, English placeholders.
 # 11 messages + 1 system line; message 4 spans several lines; two identical

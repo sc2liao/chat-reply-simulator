@@ -4,15 +4,13 @@ Senders are reported by role: "me" (the vault owner) and "them" (the saved perso
 """
 from __future__ import annotations
 
-import re
 import statistics
 from collections import Counter
 from typing import Any, Dict, List, Sequence
 
 from .clean import iter_exchanges, merge_bursts, sessionize
+from .metrics import EMOJI_RE
 from .models import KIND_EMPTY, KIND_TEXT, Message, ts_minutes
-
-EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\u231A\u231B\u23E9-\u23FA\uFE0F]")
 
 
 def _length_stats(values: List[int]) -> Dict[str, float]:
