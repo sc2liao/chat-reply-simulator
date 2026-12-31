@@ -31,6 +31,8 @@ SPEC: Dict[str, Tuple[Any, type, str]] = {
     "timeout_s": (300, int, "seconds to wait for Ollama"),
     "cpu_threads": (0, int, "CPU threads Ollama may use for chatsim: 0 = Ollama decides; fewer keeps the PC responsive"),
     "keep_alive": ("10m", str, "how long a model stays in memory after use, e.g. 10m or 1h; 0 = free the memory at once"),
+    "preload": (True, bool, "load the chat model in the background when a conversation opens, so the first reply "
+                            "comes sooner (the memory is used from then on)"),
 }
 DEFAULTS: Dict[str, Any] = {k: v[0] for k, v in SPEC.items()}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}

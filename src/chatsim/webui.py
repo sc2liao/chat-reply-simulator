@@ -110,6 +110,7 @@ class WebUI:
             sim.picker(mode)                    # build it now, so the page can say which search is used
         except (StoreError, SetupError, MemberError) as exc:
             return 404 if isinstance(exc, StoreError) else 400, {"error": str(exc)}
+        sim.start_warm_up(mode)                 # load the model while the owner types (setting preload, D38)
         sid = secrets.token_urlsafe(12)
         with self.lock:
             while len(self.sessions) >= MAX_SESSIONS:

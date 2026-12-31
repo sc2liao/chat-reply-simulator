@@ -60,6 +60,8 @@ a manual run on a real Ollama is recorded in the handoff log (model, tier, timin
 Delivered (2026-12-31): all four tasks, plus per-PC settings (P6-2) and example replies found by word overlap, so the first simulation
 already imitates the person without any model download (DESIGN section 6, D24). Extra chat commands: `/clear`, `/timing`, `/help`.
 Replies stream bubble by bubble. The manual run (qwen3:8b on a CPU, invented data) is in the AGENTS.md handoff log.
+Later (2027-01-01, D38): the models load in the background when a conversation opens (setting `preload`); without a GPU the first reply
+came after 6.5 s instead of 23.3 s when the owner typed for 20 s (DESIGN section 6).
 
 ---
 
@@ -82,6 +84,10 @@ P4-4 (2026-12-31): with the owner's OK both embedding models were downloaded and
 Both are far better than word overlap and close to each other, so the smaller `qwen3-embedding:0.6b` stays the default.
 **For the owner:** the final check on the real chat: `chatsim index PERSON`, `eval-generate` + `eval-style`, `blind-test`; to compare,
 `chatsim settings embedding_model bge-m3`, `chatsim index PERSON --rebuild` and the same runs; keep the better one in `config/tiers.json`.
+Later (2027-01-01, D39): `index` saves every batch, newest replies first, so a stopped build goes on where it stopped; a search reads only its
+role's vectors. Measured cost (invented data, this PC): about 0.5 s per search for 12,000 replies in pure Python. **Possible next step:**
+optional `numpy` for chats with tens of thousands of replies on a GPU PC (examples are picked for every message there); ask the owner and
+check the licenses bundled in the exact wheel first (rule 4).
 
 ---
 

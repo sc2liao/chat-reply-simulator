@@ -37,6 +37,7 @@ SETTING_LABELS = (
     ("live_turns", "Turns of this conversation sent"),
     ("cpu_threads", "CPU threads (0 = automatic)"),
     ("keep_alive", "Keep the model in memory for"),
+    ("preload", "Load the model when a chat opens"),
     ("embedding_model", "Example search model"),
     ("tier", "Hardware tier"),
     ("ollama_url", "Ollama address"),

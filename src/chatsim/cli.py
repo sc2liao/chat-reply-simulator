@@ -511,6 +511,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
     print(f"simulating {who} with {rt.chat_model}; {rt.examples} example replies, chosen {when}")
     for n in notes:
         print(f"  {n}")
+    if sim.start_warm_up(args.mode) is not None:
+        print("  the model is loaded in the background while you type (setting preload)")
     return run_chat(sim, args.mode, show_timing=args.timing)
 
 
@@ -530,9 +532,14 @@ def cmd_index(args: argparse.Namespace) -> int:
     def progress(done: int, total: int) -> None:
         print(f"  embedded {done}/{total}", flush=True)
 
-    res = index.build(person, rt.client, rt.embedding_model, roles, labels(person.language()),
-                      query_turns=QUERY_TURNS, rebuild=args.rebuild, progress=progress,
-                      keep_alive=rt.keep_alive, options=rt.ollama_options())
+    try:
+        res = index.build(person, rt.client, rt.embedding_model, roles, labels(person.language()),
+                          query_turns=QUERY_TURNS, rebuild=args.rebuild, progress=progress,
+                          keep_alive=rt.keep_alive, options=rt.ollama_options())
+    except KeyboardInterrupt:                  # Ctrl+C: every finished batch is saved (D39)
+        print("stopped; saved so far: items " + (_items_text(index.info().get("items") or {}) or "none")
+              + ". Run the same command again to go on from there.")
+        return 130
     info = index.info()
     print(("rebuilt" if res["rebuilt"] or args.rebuild else "updated")
           + f" index for {person.pid} with {rt.embedding_model}: {res['added']} added, {res['kept']} kept, "

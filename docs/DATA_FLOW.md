@@ -181,13 +181,17 @@ items(id, role, reply_ts, vector)
   vector   = float32 unit vector (1024 numbers for qwen3-embedding)
 ```
 
+* Each batch of 32 texts is saved as soon as it is embedded, the newest replies of the simulated side first, the owner's (`me`) last (D39):
+  a build that stops keeps its work, and the next one goes on from there.
 * `index` only embeds exchanges that are new and deletes vanished ones (seconds after an import). Another embedding model, vector size,
   label set or query length starts over (`--rebuild` does it by hand). Without an index, word overlap (TF-IDF over character pairs) finds
   the examples instead (`retrieve.LexicalSearch`), so a person can be simulated right after the import.
 
 ## 8. A simulated reply (`chatsim chat`, `gui`, `ui`; `runtime.py`, `simulate.py`, `llm.py`)
 
-1. Settings and hardware choose the chat model (`runtime.resolve`: command line > `settings.json` > the hardware tier).
+1. Settings and hardware choose the chat model (`runtime.resolve`: command line > `settings.json` > the hardware tier). When the conversation
+   opens, the models are loaded in the background while the owner types (`Simulator.start_warm_up`, setting `preload`, D38): a request with
+   only the system prompt below and one token to write. The first reply waits for it if it is still running.
 2. The example picker searches for the most similar past exchanges of the replier (6 by default, the tier's `examples`). On a PC without
    an NVIDIA GPU they are chosen once per conversation, so Ollama can reuse the prompt it has already read (D24).
 3. The messages sent to Ollama's `/api/chat` (`think: false`, streamed, only to this PC's Ollama, D26). From the invented chat, with 2 examples:
@@ -244,7 +248,7 @@ with the same checks as an import. Settings are never packed (they describe one 
 `<vault>/settings.json`, written only by `chatsim settings KEY VALUE`, the window's Settings, or `setup --model`:
 
 ```json
-{"chat_model": "qwen3:8b", "examples": 6, "cpu_threads": 4, "keep_alive": "10m"}
+{"chat_model": "qwen3:8b", "examples": 6, "cpu_threads": 4, "keep_alive": "10m", "preload": true}
 ```
 
 Keys and their meaning: `chatsim settings` (lists all with defaults) and `settings.SPEC`.

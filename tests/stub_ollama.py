@@ -156,7 +156,17 @@ class StubOllama:
         return vec
 
     def chat_bodies(self):
-        return [b for p, b in self.requests if p == "/api/chat"]
+        """The /api/chat requests that asked for a reply (warm-ups are left out, see warmup_bodies)."""
+        return [b for p, b in self.requests if p == "/api/chat" and not self.is_warmup(b)]
+
+    def warmup_bodies(self):
+        """The /api/chat requests of simulate.Simulator.warm_up: only a system message (D38)."""
+        return [b for p, b in self.requests if p == "/api/chat" and self.is_warmup(b)]
+
+    @staticmethod
+    def is_warmup(body):
+        msgs = body.get("messages") or []
+        return len(msgs) == 1 and msgs[0].get("role") == "system"
 
     def __enter__(self):
         self.thread.start()

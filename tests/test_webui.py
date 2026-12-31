@@ -6,6 +6,7 @@ import json
 import re
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -136,6 +137,13 @@ class WebUiTests(unittest.TestCase):
         item = self.items(self.post("/api/send", {"session": s["session"], "text": "在嗎"})[1])[-1]
         self.assertIn("more system memory", item["error"])
         self.assertEqual(self.post("/api/session", {"person": "nobody"})[0], 404)
+
+    def test_the_model_loads_when_a_conversation_opens(self):
+        self.start()
+        end = time.monotonic() + 10
+        while not self.stub.warmup_bodies() and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual([b["model"] for b in self.stub.warmup_bodies()], ["stub-chat:1b"])   # setting preload (D38)
 
     def test_cli_prints_only_the_address(self):
         with mock.patch("chatsim.webui.WebUI.serve_forever", side_effect=KeyboardInterrupt):

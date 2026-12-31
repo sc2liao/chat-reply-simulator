@@ -39,10 +39,18 @@ in LINE for you: you copy a reply and send it yourself.
 5. Fine-tuning (P5) is the next step, once a PC with an NVIDIA GPU is chosen (question Q3).
 
 **The replies are slow. What helps?**
-The first reply loads the model (10-30 s on a CPU); later replies take a few seconds. A PC with an NVIDIA GPU is much faster. On a CPU:
+The first reply needs the model in memory, and loading it takes 10-30 s on a CPU. chatsim starts loading it in the background as soon as you open
+a conversation (Settings > "Load the model when a chat opens", `preload`), so when you take a few seconds to type, the first reply comes much sooner
+(on this PC 6.5 s instead of 23 s after 20 s of typing). Later replies take a few seconds. A PC with an NVIDIA GPU is much faster. On a CPU:
 a smaller chat model (Models…), fewer examples, keep "When to pick examples" on automatic (examples are kept for the whole conversation, so
 Ollama does not re-read them), and a longer "Keep the model in memory" (`keep_alive`). If the PC feels slow while chatsim writes, lower
 "CPU threads" (Settings).
+
+**Building the index takes very long. Can I stop it?**
+Yes. Close the window (it asks first) or press Ctrl+C in the terminal: every finished batch is already saved. Build index (or
+`chatsim index PERSON`) goes on where it stopped. The newest replies of the person are indexed first, so even a part-built index helps.
+Without an NVIDIA GPU expect about 5-9 past conversations per second: 20,000 of them take about an hour. The window waits with chatting
+until the build is done or stopped; `chatsim chat PERSON` in a second terminal works meanwhile, with the part that is already indexed.
 
 **What do "Simulate them" and "Suggest my reply" mean?**
 "Simulate them": you type as yourself, chatsim answers as the person. "Suggest my reply": you type or paste what they wrote, chatsim suggests
@@ -104,6 +112,12 @@ store refuses to mix versions; the owner must remove the person and import again
 **I changed a system prompt. What else?**
 Datasets and the runtime share `prompts.py` (D22). A model fine-tuned on the old prompt expects the old prompt: once P5 exists, record a
 prompt version in the adapter manifest and keep old prompts available for old adapters.
+
+**Why does a reply sometimes wait before it is sent to Ollama?**
+A warm-up (`Simulator.start_warm_up`, D38) may still be loading the model: the reply waits for it, because it would wait for the load anyway.
+The warm-up never raises and never blocks the caller (the window's main thread). In tests, the stub counts the warm-up request apart:
+`StubOllama.chat_bodies()` lists only real replies, `warmup_bodies()` the warm-ups. A Simulator built directly has `preload=False`;
+`runtime.make_simulator` takes the setting.
 
 **How do I add a setting?**
 `settings.SPEC` (default, type, help text; `settings.DEFAULTS` follows from it); if the window should show it, `app.SETTING_LABELS`;

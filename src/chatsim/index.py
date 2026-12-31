@@ -4,7 +4,8 @@ Each exchange's context (the last `query_turns` turns before the reply, rendered
 retrieve.render_dialog) is embedded once with the embedding model and stored as a unit-length
 float32 vector, keyed by a hash of the exchange. `build` embeds only exchanges that are not in the
 index yet and removes vanished ones; a different embedding model, vector size, label set or
-query_turns makes it start over (vectors of different models cannot be compared).
+query_turns makes it start over (vectors of different models cannot be compared). Each batch is saved
+when it is done, newest replies first, so a build that is stopped goes on where it stopped (D39).
 Search is brute-force cosine similarity in pure Python (no numpy, decision D9).
 The index holds no message text, only ids, roles, reply times and vectors; it is still private
 (it is derived from the chat) and stays in the vault like everything else.
@@ -139,35 +140,43 @@ class EmbeddingIndex:
                 removed += len(gone)
                 kept += len(have & wanted.keys())
                 todo.extend((i, key, ts, text) for i, (ts, text) in wanted.items() if i not in have)
+            con.commit()
 
-            texts = sorted({t for _, _, _, t in todo})
-            vectors: Dict[str, bytes] = {}
+            # Every batch is saved as soon as it is embedded, so a build that stops (window closed, Ctrl+C, Ollama
+            # gone) keeps its work and the next one goes on from there (D39). Newest replies first, and the replies
+            # of the simulated side before the owner's ("me"): a part-built index already helps the core mode.
+            todo.sort(key=lambda row: row[2], reverse=True)
+            todo.sort(key=lambda row: row[1] == "me")
+            rows_of: Dict[str, List[Tuple[str, str, str]]] = {}      # text -> rows that use it (texts can repeat)
+            for i, key, ts, text in todo:
+                rows_of.setdefault(text, []).append((i, key, ts))
+            texts = list(rows_of)
             for start in range(0, len(texts), batch_size):
                 batch = texts[start:start + batch_size]
+                rows: List[Tuple[str, str, str, bytes]] = []
                 for text, vec in zip(batch, client.embed(model, batch, keep_alive=keep_alive, options=options)):
                     if dim and len(vec) != dim:
                         raise OllamaError(f"The embedding size changed ({len(vec)} instead of {dim}); run index --rebuild.")
                     if not dim:
                         dim = len(vec)
                         con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('dim', ?)", (str(dim),))
-                    vectors[text] = normalize(vec).tobytes()
+                    blob = normalize(vec).tobytes()
+                    rows.extend((i, key, ts, blob) for i, key, ts in rows_of[text])
+                con.executemany("INSERT OR REPLACE INTO items (id, role, reply_ts, vector) VALUES (?, ?, ?, ?)", rows)
+                con.commit()
                 if progress:
                     progress(min(start + batch_size, len(texts)), len(texts))
-            con.executemany(
-                "INSERT OR REPLACE INTO items (id, role, reply_ts, vector) VALUES (?, ?, ?, ?)",
-                [(i, role, ts, vectors[text]) for i, role, ts, text in todo],
-            )
-            con.commit()
         return {"added": len(todo), "kept": kept, "removed": removed, "rebuilt": rebuilt}
 
-    def vectors(self, ids: Sequence[str]) -> Dict[str, array.array]:
-        """Stored vectors for the given ids (missing ids are left out)."""
+    def vectors(self, ids: Sequence[str], role: Optional[str] = None) -> Dict[str, array.array]:
+        """Stored vectors for the given ids (missing ids are left out); `role` reads only that speaker's rows."""
         out: Dict[str, array.array] = {}
         if not self.exists() or not ids:
             return out
         wanted = set(ids)
+        query, args = ("SELECT id, vector FROM items WHERE role = ?", (role,)) if role else ("SELECT id, vector FROM items", ())
         with closing(self._connect()) as con:
-            for i, blob in con.execute("SELECT id, vector FROM items"):
+            for i, blob in con.execute(query, args):
                 if i in wanted:
                     out[i] = array.array("f", blob)
         return out
@@ -185,9 +194,13 @@ class EmbeddingSearch:
         self.keep_alive = keep_alive
         self.options = options
         ids = [exchange_id(role, t, ex) for ex, t in zip(exchanges, texts)]
-        stored = index.vectors(ids)
+        stored = index.vectors(ids, role)
         self.vectors: List[Optional[array.array]] = [stored.get(i) for i in ids]
         self.missing = sum(1 for v in self.vectors if v is None)
+
+    def warm_up(self) -> None:
+        """Load the embedding model now with a tiny request, so the first search does not wait for it (D38)."""
+        self.client.embed(self.model, ["."], keep_alive=self.keep_alive, options=self.options)
 
     def scores(self, query: str) -> List[float]:
         q = normalize(self.client.embed(self.model, [query], keep_alive=self.keep_alive, options=self.options)[0])

@@ -22,6 +22,13 @@ from .store import Vault
 RETRIEVAL_MODES = ("auto", "embedding", "lexical", "none")
 QUERY_TURNS = 2              # turns of context compared when looking for examples
 EXAMPLE_CONTEXT_TURNS = 2    # turns of context shown with each example in the prompt
+BY_MEANING = "examples found by embedding search"      # the start of a note for the index (see uses_index)
+
+
+def uses_index(note: str) -> bool:
+    """True for a picker_factory note that says the examples come from the embedding index. (The note for word
+    overlap can name the index too, e.g. "no embedding index yet", so a search for "embedding" is not enough.)"""
+    return BY_MEANING in note
 
 
 class SetupError(Exception):
@@ -41,7 +48,8 @@ class Runtime:
     def options(self) -> Dict[str, Any]:
         return {"temperature": self.settings["temperature"], "max_reply_tokens": self.settings["max_reply_tokens"],
                 "live_turns": self.settings["live_turns"], "refresh": self.refresh,
-                "keep_alive": self.keep_alive, "cpu_threads": self.settings["cpu_threads"]}
+                "keep_alive": self.keep_alive, "cpu_threads": self.settings["cpu_threads"],
+                "preload": bool(self.settings.get("preload", True))}
 
     @property
     def keep_alive(self):
@@ -105,6 +113,7 @@ def make_simulator(
         examples=rt.examples, temperature=opts["temperature"], max_reply_tokens=opts["max_reply_tokens"],
         live_turns=opts["live_turns"], example_context_turns=EXAMPLE_CONTEXT_TURNS,
         refresh=refresh or opts["refresh"], keep_alive=opts["keep_alive"], cpu_threads=opts["cpu_threads"],
+        preload=opts["preload"],
     )
 
 
@@ -171,7 +180,7 @@ def picker_factory(
                 missing = getattr(picker.scorer, "missing", 0)
                 if notes is not None:
                     extra = f"; {missing} newer exchanges not indexed (run chatsim index)" if missing else ""
-                    notes.append(f"{role}: examples found by embedding search ({rt.embedding_model}){extra}")
+                    notes.append(f"{role}: {BY_MEANING} ({rt.embedding_model}){extra}")
                 return picker
             if retrieval == "embedding":
                 raise SetupError(f"Embedding search is not available: {why}.")

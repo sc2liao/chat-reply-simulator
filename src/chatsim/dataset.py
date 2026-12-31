@@ -38,6 +38,8 @@ class Person:
     messages: List[Message]
     member: Optional[str] = None                     # group chats: the member's name (see choose)
     _language: Optional[str] = field(default=None, repr=False, compare=False)
+    # Worked-out values that depend only on the messages (sessions); copies made by choose() share it.
+    _cache: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def me(self) -> str:
@@ -145,10 +147,19 @@ class Person:
             return None
         return self.speaker_labels()[self.role_key(role)]
 
+    def sessions(self) -> List[List[Turn]]:
+        """The chat as sessions of turns (bursts merged). Worked out once and shared with the copies made by
+        choose(): building an index of a group asks for the exchanges of every member."""
+        hit = self._cache.get("sessions")
+        if hit is None or hit[0] != len(self.messages):
+            hit = (len(self.messages), sessionize(merge_bursts(self.messages)))
+            self._cache["sessions"] = hit
+        return hit[1]
+
     def exchanges(self, role: str, context_turns: int = DEFAULT_CONTEXT_TURNS, replies_only: bool = True) -> List[Exchange]:
         """All (context -> reply) pairs in which `role` replies, in time order (the context may hold any member)."""
-        sessions = sessionize(merge_bursts(self.messages))
-        return list(iter_exchanges(sessions, self.name_of(role), context_turns=context_turns, replies_only=replies_only))
+        return list(iter_exchanges(self.sessions(), self.name_of(role), context_turns=context_turns,
+                                   replies_only=replies_only))
 
     def language(self) -> str:
         """prompts.LANG_ZH_HANT or LANG_OTHER, from the text messages of every side (worked out once)."""

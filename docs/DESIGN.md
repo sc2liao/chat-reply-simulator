@@ -42,7 +42,8 @@ Vault layout (everything except `adapters/` exists today):
 Settings (`settings.py`, `chatsim settings KEY VALUE`): `ollama_url` (default `http://127.0.0.1:11434`; an address that is not this PC
 is refused unless `allow_remote_ollama` is true, because chats would leave the PC, decision D26), `tier`, `chat_model`, `embedding_model`,
 `examples`, `examples_refresh`, `temperature` (0.8), `max_reply_tokens` (120), `live_turns` (8), `timeout_s` (300),
-and the resource settings `cpu_threads` (0 = Ollama decides) and `keep_alive` (`10m`) (section 7, decision D30).
+the resource settings `cpu_threads` (0 = Ollama decides) and `keep_alive` (`10m`) (section 7, decision D30), and `preload` (true: load the chat
+model in the background when a conversation opens, section 6, decision D38).
 Command-line options beat settings, settings beat the hardware tier.
 
 ## 3. Data model (`models.py`)
@@ -152,12 +153,34 @@ So the setting `examples_refresh` is `auto`: `turn` (new examples for every mess
 chosen for the first message and kept until `/clear`) without one. `eval-generate` and `blind-test` always pick per reply, because each test
 conversation is separate. `chat --timing` shows the speed of every reply.
 
+**Warm-up** (decision D38, setting `preload`, on by default). Without a GPU, loading the chat model is most of the first reply. So when a conversation
+opens (window, web page, terminal `chat`) and after a model switch, chatsim loads the models in the background while the owner reads and types
+(`Simulator.start_warm_up`):
+1. the embedding model, when the examples are found by meaning (a tiny `/api/embed` request);
+2. the chat model, with a request that holds only the system prompt and asks for one token.
+
+That request uses the reply's options, because another `num_thread` would make Ollama load the model again. Every prompt of this role starts with that
+system prompt, so Ollama keeps what it read and the first reply does not read it again. A model that is already in memory is left alone.
+A reply asked for while the warm-up still runs waits for it: it would have to wait for the load anyway, and two requests at once would share the CPU.
+Nothing is loaded when `keep_alive` is `0` or `preload` is false. Measured on invented data (qwen3:8b on the CPU, 6 examples by word overlap):
+the first reply took 23.3 s without the warm-up (12.9 s loading, 9.7 s reading the prompt); 6.5 s when the owner took 20 s to type;
+20.1 s when the owner sent the message after 5 s (it waited for the load, and still came about 3 s sooner overall).
+
 **Index** (`index.py`, `chatsim index PERSON [--role them|me|both] [--rebuild]`, decision D25): one SQLite file per person. Per exchange it stores an id
 (a hash of role, context text, reply and time), the role, the reply time and the unit-length float32 vector of the context text, and **no text**
 (a test checks this). Running it again embeds only new exchanges and deletes those that are gone (e.g. after a re-import).
 A different embedding model, vector size, speaker labels or query length starts it over, because vectors of different models cannot be compared (D3).
-Search is brute-force cosine in pure Python (`math.sumprod`); the vectors are loaded once when a chat starts, and only the query is embedded per search.
-`numpy` is not needed unless a person's chat grows very large.
+Each batch of 32 texts is saved as soon as it is embedded (decision D39). The newest replies of the simulated side come first and the owner's
+replies (`me`) last, so a build that stops (window closed, Ctrl+C, Ollama gone) keeps its work, and the next `index` goes on from there.
+Embedding is the slow part: about 5 to 9 texts per second on this PC's 4-core CPU (about 16 tokens per text). The batch size (16 to 128) and Ollama's
+thread count made no real difference, and each change of `num_thread` reloads the model. So a chat with 20,000 exchanges takes 40 to 70 minutes here.
+Search is brute-force cosine in pure Python (`math.sumprod`). The vectors of the role are read once when a conversation opens (only that role's rows,
+about 0.25 s for 12,000 replies). Each search embeds the query and compares it with every vector: about 0.5 s for 12,000 replies of 1024 numbers
+(invented data, this PC). Without a GPU the examples are picked once per conversation (D24), so this cost comes once; with a GPU it comes with every message.
+`numpy` would make the comparison much faster. It is not used: it needs the owner's OK, and its Windows wheel bundles compiled libraries whose licenses
+must be checked first (rule 4). Consider it when a chat has tens of thousands of replies and a GPU PC picks examples for every message.
+`Person` works out the sessions once and shares them with the copies made for each group member, so the exchanges of a role take about 20 ms
+after the first (instead of about 180 ms each, measured on 29,000 invented messages).
 
 **Evaluation runs** (`eval-generate`, `blind-test`) search only replies from before the test period (`before` = the split cutoff), so a test reply
 can never be its own example. The index holds every exchange (it is built for chatting); the cutoff is applied when searching, so an evaluation needs no
@@ -217,6 +240,7 @@ To be built in P5; the chat side exists today.
 * **Fixed base model**: training always uses the base model fixed for that PC (`chat_model`), because an adapter works only with its base (section 5).
 * **Chat today**: `cpu_threads` limits the CPU threads Ollama uses for chatsim (fewer threads keep the PC responsive, replies get slower);
   `keep_alive` frees the model's memory after a pause (`0` = at once, default `10m`). Both are sent with every request; they apply to the models chatsim loads.
+  `preload` (default true) loads the chat model as soon as a conversation opens, so its memory is used from then on; false loads it at the first message (D38).
 
 ## 8. New chats after training (the owner's question)
 
@@ -365,6 +389,8 @@ started by a double-click has no console. `chatsim gui` works on Linux too (Tkin
   which can run in any thread. While the window is open, Tk passes such work to the main thread. When the window closes, it first runs a collection
   in the main thread; otherwise each Tk variable would wait in the background for a main thread that is itself waiting.
   A conversation number guards against late answers from a conversation that was closed meanwhile.
+* **Warm-up** (D38): after a conversation opens or the model changes, the activity line shows "Loading MODEL in the background…", then
+  "MODEL is ready" with the example search. Closing the window while the index is being built asks first; the finished part is kept (D39).
 * **Testing**: `app.Core` holds all logic without Tk and is tested with the stub Ollama; `tests/test_gui.py` drives the real window, hidden, and is skipped
   where Tk cannot open one.
 

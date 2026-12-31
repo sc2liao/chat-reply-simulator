@@ -97,6 +97,7 @@ When the window closes, it frees the memory of the models it used.
 | `live_turns` | 8 | how much of the current conversation the model sees |
 | `cpu_threads` | 0 (Ollama decides) | fewer threads keep the PC responsive while a reply is written; replies get slower |
 | `keep_alive` | `10m` | how long the model stays in memory after use; `0` frees the memory at once, `1h` avoids reloading |
+| `preload` | `true` | load the chat model in the background as soon as a conversation opens, so the first reply comes sooner; `false` waits for the first message |
 | `embedding_model` | `qwen3-embedding:0.6b` | the model behind the example search; keep it the same on every PC (`bge-m3` is the alternative; run `index PERSON --rebuild` after a change) |
 | `ollama_url`, `timeout_s` | this PC, 300 s | where Ollama runs and how long to wait. Another machine is refused unless you set `allow_remote_ollama true` (the chats would leave this PC) |
 

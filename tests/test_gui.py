@@ -19,6 +19,7 @@ from chatsim import hw
 from chatsim.app import Core
 from chatsim.cli import main
 from chatsim.importing import prepare_import, save_import
+from chatsim.runtime import uses_index
 from chatsim.settings import load_overrides, set_value
 from chatsim.store import Vault, slugify
 from samples import GROUP_MEMBERS, ME, OTHER, synthetic_line_pc, synthetic_line_pc_group
@@ -160,7 +161,8 @@ class GuiTests(unittest.TestCase):
         self.pump(lambda: app.persons and app.persons[0]["index"] == "ready" and app.conv is not None and not app.busy)
         self.assertEqual(app.people.get_children(), (pid,))
         self.assertEqual(app.people.set(pid, "search"), "by meaning")
-        self.pump(lambda: any("embedding" in n for n in app.notes))       # the conversation now uses the index
+        self.pump(lambda: any(uses_index(n) for n in app.notes))          # the conversation now uses the index
+        self.assertEqual(app._search_text(), "Examples are found by meaning (index)")
         dialog.destroy()
         self.assertEqual(self.errors, [])
 
@@ -268,6 +270,40 @@ class GuiTests(unittest.TestCase):
         self.assertNotIn("other-program-model:1b", self.stub.unloaded)
 
 
+
+    def test_the_model_loads_while_the_owner_types(self):
+        app = self.make_app()
+        self.ready(app)                                          # the only person opens by itself
+        self.pump(lambda: "stub-chat:1b" in app.loaded)          # loaded in the background (setting preload, D38)
+        self.assertEqual(len(self.stub.warmup_bodies()), 1)
+        self.pump(lambda: "stub-chat:1b is ready" in app.activity.cget("text"))
+        self.assertIn("Examples are found by shared words", app.activity.cget("text"))
+        self.send(app, "在嗎")
+        self.assertEqual(app.chat.bubbles()[-2:], [("left", "好啊～"), ("left", "你呢？")])
+        self.assertFalse(any("loading stub-chat:1b" in n for n in app.chat.notes()))
+        app.choose_model("stub-two:1b")                          # a new model loads at once as well
+        self.pump(lambda: "stub-two:1b" in app.loaded and "stub-chat:1b" not in app.loaded)
+        self.assertEqual([b["model"] for b in self.stub.warmup_bodies()], ["stub-chat:1b", "stub-two:1b"])
+        self.assertEqual(self.errors, [])
+
+    def test_no_warm_up_when_preload_is_off(self):
+        set_value(self.vault.root, "preload", "false")
+        app = self.make_app()
+        self.ready(app)
+        self.send(app, "在嗎")
+        self.assertEqual(self.stub.warmup_bodies(), [])
+        self.assertEqual(len(self.stub.chat_bodies()), 1)
+
+    def test_closing_during_an_index_build_asks_first(self):
+        app = self.make_app()
+        self.ready(app)
+        asked = []
+        app.busy = "index"                                       # as while Build index runs
+        with mock.patch.object(gui.messagebox, "askyesno", lambda title, text, **k: asked.append(text) or False):
+            app.on_close()
+        self.assertTrue(app.root.winfo_exists())                 # the owner said no: the window stays open
+        self.assertIn("What is done so far is kept", asked[0])
+        app.busy = ""
 
 class GuiCommandTests(unittest.TestCase):
     """`chatsim gui` when the window cannot start: the reason is shown (a message box only when there is no console)."""

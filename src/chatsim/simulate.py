@@ -9,11 +9,12 @@ In a group chat (D37) the lines of the others carry the writer's name, as in the
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from .dataset import Person, bubble_text
-from .llm import ChatResult, OllamaClient, strip_think
+from .llm import ChatResult, OllamaClient, OllamaError, same_model, strip_think
 from .metrics import simplified_to_traditional
 from .models import Exchange
 from .prompts import LANG_ZH_HANT, check_role, colon, examples_intro, labels, system_prompt
@@ -58,6 +59,13 @@ def examples_block(examples: Sequence[Exchange], person: Person, role: str, lang
     return "\n\n".join(parts)
 
 
+def base_system(person: Person, role: str, language: str) -> str:
+    """The system prompt without the examples: every prompt of this role starts with it (Simulator.warm_up)."""
+    check_role(role)
+    speaker = person.speaker_labels(labels(language))[person.role_key(role)] if person.is_group else None
+    return system_prompt(role, language, speaker)
+
+
 def build_messages(
     person: Person,
     role: str,
@@ -69,9 +77,8 @@ def build_messages(
 ) -> List[Dict[str, str]]:
     """Chat messages for Ollama. The side being simulated (`role`) is the assistant.
     In a group chat the user lines start with the writer's name, as in the datasets."""
-    check_role(role)
     lab = person.speaker_labels(labels(language)) if person.is_group else None
-    system = system_prompt(role, language, lab[person.role_key(role)] if lab else None)
+    system = base_system(person, role, language)
     if examples:
         system += "\n\n" + examples_block(examples, person, role, language, example_context_turns)
     msgs: List[Dict[str, str]] = [{"role": "system", "content": system}]
@@ -159,10 +166,12 @@ class Simulator:
         refresh: str = "turn",
         keep_alive: Union[str, int] = "10m",
         cpu_threads: int = 0,
+        preload: bool = False,
     ):
         """refresh: "turn" = new examples for every message (most relevant); "start" = examples chosen for the
         first message and kept until reset(), so the prompt start stays the same and Ollama can reuse its
-        cache: on a PC without a GPU this turns ~10 s of prompt reading per message into well under a second."""
+        cache: on a PC without a GPU this turns ~10 s of prompt reading per message into well under a second.
+        preload: start_warm_up() loads the models in the background (the setting `preload`, D38)."""
         if refresh not in ("turn", "start"):
             raise ValueError("refresh must be 'turn' or 'start'")
         self.person = person
@@ -179,7 +188,9 @@ class Simulator:
         self.refresh = refresh
         self.keep_alive = keep_alive
         self.cpu_threads = cpu_threads
+        self.preload = preload
         self._kept: Dict[str, List[Exchange]] = {}
+        self._warming = threading.Lock()          # held while warm_up loads the models; reply() waits for it
         self.label_re = label_pattern(person.members) if person.is_group else _LABEL_RE
 
     def picker(self, role: str) -> Optional[ExamplePicker]:
@@ -204,6 +215,77 @@ class Simulator:
                               self.live_turns, self.example_context_turns)
         return msgs, examples
 
+    def options(self, num_predict: Optional[int] = None) -> Dict[str, Any]:
+        """Ollama options of a reply. The warm-up uses the same ones: another num_thread would load the model again."""
+        options: Dict[str, Any] = {"temperature": self.temperature, "top_p": 0.9,
+                                   "num_predict": num_predict or self.max_reply_tokens}
+        if self.cpu_threads:
+            options["num_thread"] = self.cpu_threads
+        return options
+
+    def warm_up(self, role: str = "them") -> bool:
+        """Load the models of the first reply now, while the owner is still typing (D38). On a PC without a GPU
+        loading the chat model is most of the first reply's time (DESIGN section 6).
+
+        The embedding model is loaded first when the role's examples are found by embedding search (it is
+        needed first). Then the chat model reads the system prompt and writes one token, which loads it with
+        the reply's options and leaves the start of every prompt of this role in Ollama's cache. A model that
+        is already in memory is left alone. Never raises; False if the chat model could not be loaded."""
+        if str(self.keep_alive) == "0":           # the model would be freed again at once
+            return False
+        with self._warming:
+            return self._load(role)
+
+    def _load(self, role: str) -> bool:
+        model = self.model
+        try:
+            loaded = self.client.loaded_models()
+        except OllamaError:
+            return False
+        scorer = getattr(self.pickers.get(role), "scorer", None)
+        if callable(getattr(scorer, "warm_up", None)) and not any(same_model(m, scorer.model) for m in loaded):
+            try:
+                scorer.warm_up()
+            except OllamaError:
+                pass
+        if any(same_model(m, model) for m in loaded):
+            return True
+        try:
+            self.client.chat(model, [{"role": "system", "content": base_system(self.person, role, self.language)}],
+                             options=self.options(num_predict=1), keep_alive=self.keep_alive)
+        except OllamaError:
+            return False
+        return True
+
+    def start_warm_up(self, role: str = "them",
+                      done: Optional[Callable[[bool], None]] = None) -> Optional[threading.Thread]:
+        """warm_up(role) in a background thread when `preload` is on (the setting); None when it is off.
+        The lock is taken before this returns, so a reply asked for right after it waits for the warm-up.
+        Never blocks the caller (the window's main thread): when an earlier warm-up still holds the lock, the new
+        thread waits for it. `done(loaded)` is called in that thread at the end."""
+        if not self.preload or str(self.keep_alive) == "0":
+            return None
+        taken = self._warming.acquire(blocking=False)
+
+        def run() -> None:
+            ok = False
+            if not taken:
+                self._warming.acquire()
+            try:
+                ok = self._load(role)
+            finally:
+                self._warming.release()
+                if done is not None:
+                    done(ok)
+        thread = threading.Thread(target=run, name="chatsim-warm-up", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:                      # no thread could be started: replies must not wait for it
+            if taken:
+                self._warming.release()
+            return None
+        return thread
+
     def reply(
         self,
         transcript: Sequence[LiveTurn],
@@ -212,9 +294,9 @@ class Simulator:
     ) -> Tuple[List[str], ChatResult]:
         """The simulated reply of `role` to the conversation so far, as bubbles."""
         msgs, _ = self.messages_for(transcript, role)
-        options: Dict[str, Any] = {"temperature": self.temperature, "top_p": 0.9, "num_predict": self.max_reply_tokens}
-        if self.cpu_threads:
-            options["num_thread"] = self.cpu_threads
+        with self._warming:           # a warm-up still loading the model: the reply would wait for the load anyway
+            pass
+        options = self.options()
         if on_bubble is None:
             result = self.client.chat(self.model, msgs, options=options, keep_alive=self.keep_alive)
             return split_bubbles(result.text, self.language, self.label_re), result
@@ -276,10 +358,10 @@ HELP = (
 )
 
 
-def model_command(sim: Simulator, cmd: str, arg: str) -> str:
-    """/model [TAG], /models and /examples [N]: change the model or the examples while chatting (decision D34)."""
+def model_command(sim: Simulator, cmd: str, arg: str, role: str = "them") -> str:
+    """/model [TAG], /models and /examples [N]: change the model or the examples while chatting (decision D34).
+    `role`: the side being simulated, for loading a new model in the background (D38)."""
     from .catalog import guess_kind
-    from .llm import OllamaError, same_model
     if cmd == "/examples":
         if not arg:
             return f"examples: {sim.examples} per reply. /examples N changes it (more = closer style, slower on a CPU)"
@@ -305,6 +387,7 @@ def model_command(sim: Simulator, cmd: str, arg: str) -> str:
             sim.client.unload(old)                # the old model's memory is not needed any more
         except OllamaError:
             pass
+        sim.start_warm_up(role)                   # and the new one loads while the owner types (setting preload)
     return f"model: {arg} from the next reply on (this chat only; chatsim settings chat_model {arg} keeps it)"
 
 
@@ -321,8 +404,6 @@ def run_chat(
     show_timing: bool = False,
 ) -> int:
     """The interactive loop. Returns 0. Errors from Ollama are shown and the loop goes on."""
-    from .llm import OllamaError
-
     input_fn = input_fn or (lambda prompt: input(prompt))      # looked up at call time (tests replace it)
     print_fn = print_fn or (lambda text: print(text, flush=True))
     conv = Conversation(sim, mode)
@@ -354,7 +435,7 @@ def run_chat(
                 print_fn(f"timing {'on' if show_timing else 'off'}")
                 continue
             if cmd in ("/model", "/models", "/examples"):
-                print_fn(model_command(conv.sim, cmd, line[len(cmd):].strip()))
+                print_fn(model_command(conv.sim, cmd, line[len(cmd):].strip(), conv.mode))
                 continue
             if cmd != "/regen":
                 print_fn(f"unknown command {cmd}; /help lists the commands")

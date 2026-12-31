@@ -28,7 +28,7 @@ from .catalog import ModelEntry
 from .importers import ImporterError
 from .llm import OllamaError, same_model
 from .pack import MIN_PASSPHRASE, PackError
-from .runtime import SetupError
+from .runtime import SetupError, uses_index
 from .settings import SettingsError
 from .setup_pc import models_dir
 from .store import StoreError, Vault, slugify
@@ -740,9 +740,33 @@ class App:
         self.input.focus_set()
         # An index that was finished while the conversation was opening (e.g. right after an import) is used now.
         core = self.core
-        if core is not None and core.retrieval in ("auto", "embedding") and not any("embedding" in n for n in self.notes) \
+        if core is not None and core.retrieval in ("auto", "embedding") and not any(uses_index(n) for n in self.notes) \
                 and core.index_state(self.person.pid) == "ready":
             self._reload_conversation()
+        self._warm_up()
+
+    def _warm_up(self) -> None:
+        """Load the chat model in the background while the owner types, unless the setting preload is off (D38)."""
+        conv, cid = self.conv, self.conv_id
+        if conv is None or not conv.sim.preload or str(conv.sim.keep_alive) == "0":
+            return
+        model = conv.sim.model
+
+        def done(ok: bool) -> None:                    # main thread
+            if ok:
+                self.loaded.add(model)
+            if cid != self.conv_id or self.busy or self.conv is None or self.conv.sim.model != model:
+                return
+            if ok:
+                self.set_activity(" · ".join(t for t in (f"{model} is ready", self._search_text()) if t))
+            else:                                      # the first reply shows the reason (e.g. Ollama not running)
+                self._search_note()
+        thread = conv.sim.start_warm_up(conv.mode, done=lambda ok: self.post(lambda: done(ok)))
+        if thread is None:
+            return
+        self.threads = [t for t in self.threads if t.is_alive()] + [thread]
+        if model not in self.loaded:
+            self.set_activity(f"Loading {model} in the background, so the first reply comes sooner…")
 
     def _conv_failed(self, cid: int, exc: BaseException) -> None:
         if cid != self.conv_id:
@@ -753,15 +777,20 @@ class App:
         self.chat.add_note(str(exc) if isinstance(exc, SAFE_ERRORS) else f"Could not open the conversation: {exc}", error=True)
         self.update_controls()
 
-    def _search_note(self) -> None:
+    def _search_text(self) -> str:
+        """How the examples of the open conversation are found ('' if not known)."""
         if self.conv is None:
-            return
+            return ""
         mine = [n for n in self.notes if n.startswith(f"{self.conv.mode}:")]
         text = mine[-1] if mine else ""
-        if "embedding" in text:
-            self.set_activity("Examples are found by meaning (index)")
-        elif text:
-            self.set_activity("Examples are found by shared words; Build index for better ones")
+        if uses_index(text):
+            return "Examples are found by meaning (index)"
+        return "Examples are found by shared words; Build index for better ones" if text else ""
+
+    def _search_note(self) -> None:
+        text = self._search_text()
+        if text:
+            self.set_activity(text)
 
     def remove_person(self) -> None:
         pid = self.selected_pid()
@@ -914,6 +943,7 @@ class App:
                 self.conv, self.notes = r
                 self._search_note()
                 self.update_controls()
+                self._warm_up()                         # e.g. another chat model was made the default
         self.run_bg(lambda: core.rebuild_conversation(conv, person), done=done)
 
     # ------------------------------------------------------------ models
@@ -933,7 +963,9 @@ class App:
                            "Models… > Make default keeps it).")
         self.set_status(self.status_text())
         core = self.core
+        self.loaded.discard(old)
         self.run_bg(lambda: core.free_memory([old]))       # the old model's memory is not needed any more
+        self._warm_up()                                     # and the new one loads while the owner types
 
     def make_default(self, entry: ModelEntry) -> None:
         if self.core is None:
@@ -1141,6 +1173,10 @@ class App:
     def on_close(self) -> None:
         if self.busy == "download" and not messagebox.askyesno(
                 "Quit", "A download is running. Quit anyway? (Ollama may finish or stop it.)", parent=self.root):
+            return
+        if self.busy == "index" and not messagebox.askyesno(
+                "Quit", "The example index is being built. Quit anyway?\n\nWhat is done so far is kept: "
+                "Build index goes on from there next time.", parent=self.root):
             return
         core = self.core
         # Free closed dialogs here, in the main thread. A dialog and its widgets refer to each other, so Python frees

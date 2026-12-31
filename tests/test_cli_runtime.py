@@ -9,6 +9,7 @@ from unittest import mock
 
 import _path  # noqa: F401
 from chatsim.cli import main
+from chatsim.runtime import uses_index
 from chatsim.store import Vault
 from samples import ME, ME_LINES, OTHER, THEM_LINES, synthetic_line_pc
 from stub_ollama import StubOllama
@@ -94,6 +95,7 @@ class RuntimeCliTests(unittest.TestCase):
         code, out, err = self.v("chat", OTHER, "--timing", inputs=["晚餐要吃什麼？", "/quit"])
         self.assertEqual((code, err), (0, ""))
         self.assertIn("found by word overlap", out)
+        self.assertIn("the model is loaded in the background while you type", out)     # setting preload (D38)
         self.assertIn("them> 好啊～", out)
         self.assertIn("prompt 42 tokens", out)
         system = self.stub.chat_bodies()[-1]["messages"][0]["content"]
@@ -129,6 +131,13 @@ class RuntimeCliTests(unittest.TestCase):
         chat = self.stub.chat_bodies()[-1]
         self.assertNotIn("num_thread", chat["options"])
         self.assertEqual(chat["keep_alive"], "10m")
+
+    def test_only_the_index_note_counts_as_search_by_meaning(self):
+        code, out, _ = self.v("chat", OTHER, inputs=["/quit"])
+        note = next(line.strip() for line in out.splitlines() if "found by word overlap" in line)
+        self.assertIn("no embedding index yet", note)              # names the index, but the search is word overlap
+        self.assertFalse(uses_index(note))
+        self.assertTrue(uses_index("them: examples found by embedding search (stub-embed:1b)"))
 
     def test_embedding_retrieval_needs_an_index(self):
         code, _, err = self.v("chat", OTHER, "--retrieval", "embedding", inputs=["在嗎"])
