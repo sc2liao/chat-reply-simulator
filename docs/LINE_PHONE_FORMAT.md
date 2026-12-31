@@ -64,10 +64,13 @@ the PC one when the phone one is complete.
 ## Not covered yet
 
 * The English phone interface and other languages: header, day line, placeholder and call words differ. A sample is needed (like P8-2 for the PC).
-* Group chats (P8-4).
+* Group chats (P8-4, D37) are imported with `--group`: the header names the group (`[LINE] 週末小組的聊天記錄`, without 與), and the group's
+  name becomes the id. *Expected, not seen yet*: group notices (someone joined, left, was invited, the group was renamed) are lines without a
+  sender (`10:03` + tab + the notice), which the importer already skips as notices. A group sample would confirm it.
 * Everything marked *expected* above.
 
 ## What the next sample should show
 
 A few lines, **with names and text changed** (AGENTS.md, rule 1): a message with several lines, a photo, a file, a voice message, a finished
 call and a missed call, an unsent message, and, if possible, an export from a phone set to 12-hour time and one from the English interface.
+From a group chat: its first lines (the header) and a few notices (someone joined, left or was invited; the group's name or photo changed).

@@ -32,6 +32,7 @@
   #persons button.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   #persons .name { font-weight: 600; display: block; }
   #persons .meta { color: var(--muted); font-size: 12px; }
+  #persons select { margin: 0 10px 8px; max-width: calc(100% - 20px); font: inherit; font-size: 13px; }
   .hint { padding: 12px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
   .hint code { font-size: 11px; }
   .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -215,10 +216,23 @@
         const b = el("button");
         b.dataset.id = p.id;
         b.append(el("span", "name", p.name),
-                 el("span", "meta", p.messages + " messages · " + p.first + " – " + p.last + (p.index ? " · index" : "")));
-        b.addEventListener("click", () => choose(p.id, b));
+                 el("span", "meta", p.messages + " messages · " + p.first + " – " + p.last + (p.index ? " · index" : "") +
+                                    (p.group ? " · group of " + (p.members.length + 1) : "")));
         const li = el("li");
         li.append(b);
+        if (p.group) {                          // a group chat: choose the member to simulate
+          const sel = el("select");
+          sel.setAttribute("aria-label", "member to simulate");
+          const first = el("option", "", "Member: who wrote most");
+          first.value = "";
+          sel.append(first);
+          p.members.forEach((m, i) => { const o = el("option", "", "Member: " + m); o.value = String(i + 1); sel.append(o); });
+          b.addEventListener("click", () => choose(p.id, b, sel));
+          sel.addEventListener("change", () => choose(p.id, b, sel));
+          li.append(sel);
+        } else {
+          b.addEventListener("click", () => choose(p.id, b));
+        }
         list.append(li);
       }
     } catch (e) {
@@ -227,14 +241,15 @@
     }
   }
 
-  async function choose(id, button) {
+  async function choose(id, button, sel) {
     if (busy) return;
     document.querySelectorAll("#persons button").forEach((b) => b.classList.toggle("on", b === button));
     clearLog("Starting…");
     try {
-      const s = await api("/api/session", {person: id, mode});
+      const s = await api("/api/session", {person: id, mode, member: sel ? sel.value : ""});
       session = s.session; labels = s.labels; name = s.name;
-      $("who").textContent = s.name;
+      if (sel && s.member) sel.value = String(s.member);
+      $("who").textContent = s.group ? s.name + " · " + s.group : s.name;
       $("notes").textContent = describeNotes(s);
       clearLog("Say something to " + s.name + ".");
       setMode(s.mode);

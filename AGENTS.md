@@ -37,7 +37,7 @@ chats are in Traditional Chinese.
 | P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO, blocked by Q3 (which PC has an NVIDIA GPU; this PC has none). Resource principle decided (D30). P5-1 drafted 2027-01-01: `docs/TRAINING.md` (D35), to be confirmed on the training PC | P2, P3, P4 |
 | P6 | Portability: encrypted person packs, per-PC settings | **DONE** (2026-12-31): P6-1 packs, P6-2 settings, P6-3 `docs/NEW_PC.md`, plus `chatsim setup` (D28); `chatsim uninstall` (D33, 2027-01-01) | P1 |
 | P7 | UI | **DONE**: local web page `chatsim ui` (D27, 2026-12-31); desktop window `chatsim gui` / `chatsim-gui.bat` with import, index, settings, packs and model management (D32, D34, 2027-01-01) | P3 |
-| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | P8-1 LINE phone importer **DONE** (2027-01-01, parser `line_phone-v1`, `docs/LINE_PHONE_FORMAT.md`); P8-3 to P8-5 detailed in the roadmap; the rest TODO | P1 |
+| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | P8-1 LINE phone importer **DONE** (2027-01-01, parser `line_phone-v1`, `docs/LINE_PHONE_FORMAT.md`); P8-4 group chats **DONE** (2027-01-01, D37, DESIGN section 18); P8-3 and P8-5 detailed in the roadmap; the rest TODO | P1 |
 
 To claim a task: change its status to `IN PROGRESS (<agent>, <date>)` here before you start; set `DONE (<date>)` when finished.
 P2 and P3 do not depend on each other and can run in parallel.
@@ -100,8 +100,9 @@ On a new PC run `setup.bat` first (or `python run_chatsim.py setup`); `--check` 
 ```
 python -m unittest discover -s tests -v                       # run the tests (from the repo root)
 python run_chatsim.py sniff FILE                              # what format is this export? (nothing saved)
-python run_chatsim.py import FILE --me "YOUR NAME" [--person ID] [--names "A,B"] [--redact standard|off] [--dry-run] [--merge]
+python run_chatsim.py import FILE --me "YOUR NAME" [--person ID] [--names "A,B"] [--redact standard|off] [--dry-run] [--merge] [--group]
 python run_chatsim.py persons                                 # list saved people
+python run_chatsim.py members PERSON                          # member numbers and names (group chats: for --as); shows names, for the owner
 python run_chatsim.py stats PERSON [--json]                   # numbers about one chat
 python run_chatsim.py remove PERSON --yes                     # delete a saved person
 python run_chatsim.py where                                   # print the vault folder
@@ -109,8 +110,8 @@ python run_chatsim.py export-finetune PERSON [--role them|me] [--split train|tes
 python run_chatsim.py eval-style PERSON --candidates FILE [--role them|me] [--json]   # style of candidate vs real held-out replies
 python run_chatsim.py settings [KEY [VALUE] | KEY --unset]    # this PC's settings (chat_model, embedding_model, examples, ollama_url, ...)
 python run_chatsim.py doctor                                  # hardware, tier, Ollama, missing models (prints `ollama pull`, never pulls)
-python run_chatsim.py chat PERSON [--mode them|me] [--model TAG] [--examples N] [--retrieval auto|embedding|lexical|none] [--timing]
-python run_chatsim.py index PERSON [--role them|me|both] [--rebuild]               # embedding index (needs the embedding model)
+python run_chatsim.py chat PERSON [--as MEMBER] [--mode them|me] [--model TAG] [--examples N] [--retrieval auto|embedding|lexical|none] [--timing]
+python run_chatsim.py index PERSON [--role them|me|both] [--as MEMBER] [--rebuild]  # embedding index (needs the embedding model)
 python run_chatsim.py eval-generate PERSON [--role them|me] [--limit 50] [model options]   # generated replies for held-out conversations
 python run_chatsim.py blind-test PERSON [--role them|me] [--rounds 10] [model options]     # owner guesses real vs generated; saves the score
 python run_chatsim.py gui [model options]                     # the desktop window (also: double-click chatsim-gui.bat)
@@ -123,6 +124,8 @@ git config core.hooksPath .githooks                           # once per clone: 
 ```
 
 `chat`, `gui`, `ui`, `blind-test` and the files of `eval-generate` contain chat text on purpose: they are for the owner. Agents run them on invented data only (rule 1).
+Group chats (D37): `--as NAME` or `--as NUMBER` chooses the member to simulate in `chat`, `export-finetune`, `eval-style`, `eval-generate` and `blind-test`
+(needed for role `them`); `index` indexes every member unless `--as` names one. `sniff` and `members` print participant names (like `--me` needs), never message text.
 In `chat`, `/model [TAG]`, `/models` and `/examples [N]` change the model or the number of examples from the next reply on (D34).
 Pack tests need `cryptography`: run the tests with `.venv\Scripts\python -m unittest discover -s tests` after setup (with the system Python they are skipped).
 
@@ -156,9 +159,12 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
   `ts` is local time at minute resolution. Identity key: `(ts, sender, text, seq)`. Read the file with `newline="\n"` (`store.Vault.load_messages` does), not `splitlines()`.
 * **Import pipeline** (`importing.prepare_import` + `importing.save_import`, used by `cli.cmd_import` and the window): decode -> `importers.detect().parse()` -> stop if `uncertain_names` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version; a parser of another importer gets the D36 message).
   `ParseResult.partner` (the name in a LINE phone header) gives `Sniff.suggested_me`, which `sniff` prints and the window preselects.
-* **Python API**: `importers.detect/IMPORTERS/parser_id`, `importing.sniff_file/prepare_import/save_import`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
-  `store.Vault(root).list_persons/load_meta/load_messages/add_import/remove_person`, `stats.compute_stats`.
-* **Person metadata** (`person.json`): see DESIGN section 3.
+* **Python API**: `importers.detect/IMPORTERS/parser_id`, `importing.sniff_file/prepare_import(group=...)/save_import`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
+  `store.Vault(root).list_persons/load_meta/load_messages/add_import(kind=...)/remove_person`, `stats.compute_stats(messages, me, other_or_members)`.
+* **Person** (`dataset.load_person(vault, pid, member=None)` -> `Person`): `me`, `other` (the other person, or the chosen group member; raises
+  `MemberError` in a group without one), `is_group`, `members` (everyone but the owner; member N = `members[N-1]`), `choose(name_or_number)`,
+  `exchanges(role)`, `key_of(sender)` -> speaker key `me`/`them`/`m<N>`, `role_key(role)`, `speaker_labels(base)` (adds the members' names), `language()`.
+* **Person metadata** (`person.json`): see DESIGN section 3; a group chat has `"kind": "group"` (DESIGN section 18).
 * **Parameters**: burst gap 2 min, session gap 6 h, 4 context turns, a reply must contain real text and answer the other side.
 * **Config**: `config/tiers.json` (shared, in git; each tier: `chat_model`, limits, `examples`, `download_gb`; plus `embedding_model` and `embedding_download_gb`). Per-PC settings live in `<vault>/settings.json` (`settings.SPEC` lists the keys), never in git or packs.
 * **Runtime API**: `runtime.resolve(vault)` -> `Runtime` (chat model, embedding model, examples, client, `ollama_options()`, `keep_alive`); `runtime.picker_factory(vault, person, rt, retrieval, before=cutoff)`;
@@ -167,7 +173,9 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 * **Window API** (D32, D34): `app.Core(vault)` holds what the window does, without Tk: `persons`, `open_conversation`, `set_model` (this run only), `make_default`,
   `download`, `delete_model`, `free_memory`, `prepare_import`/`save_import`, `build_index`, `settings_rows`/`save_settings`, `export_pack`/`import_pack`.
   `catalog.catalog(client, rt)` lists installed and suggested models as `ModelEntry`. `gui.py` only shows the results; Tk objects are touched and freed by the main thread only.
-* **Index** (`index.sqlite`): tables `meta` (format, model, dim, query_turns, labels) and `items` (id, role, reply_ts, vector); no text. Rebuildable at any time.
+* **Index** (`index.sqlite`): tables `meta` (format, model, dim, query_turns, labels; `speakers` in a group) and `items` (id, role, reply_ts, vector); no text, no names.
+  `role` is the speaker key of the one who replies: `me`/`them`, or `me`/`m<N>` in a group (D37). Rebuildable at any time.
+* **Dataset and evaluation files**: `datasets/<role>-<split>.jsonl` (+ `.meta.json`), `evals/candidates-<role>-<time>.jsonl`; for group member N the role part is `them-memberN`.
 * **Pack** (`pack.py`, format 1, D29): `CHATSIM-PACK\n` + 4-byte big-endian header length + JSON header + AES-256-GCM(zip) with the prefix as associated data.
   The zip holds `manifest.json` (person, counts, parser, redaction profile, index model, SHA-256 per file), `person.json`, `messages.jsonl`, optional `index.sqlite`. A format change bumps `FORMAT`; old packs must stay readable or be refused with a clear message.
 
@@ -234,12 +242,14 @@ Check the exact version's license when adding anything:
 | D34 | Models can be changed while the program runs. Window: the Model box (this run only) and the Models dialog (installed and suggested models with size, "fits this PC", measured tokens per second and a note; Use now, Make default, Download, Remove, Free memory). Terminal `chat`: `/model [TAG]`, `/models`, `/examples [N]`. A switch applies from the next reply on, keeps the conversation and frees the old model's memory; "Make default" saves `chat_model` (or `embedding_model`) in `settings.json`. A download starts only after a question that shows its size. Closing the window frees the memory of chatsim's models at once (unless `keep_alive` is `-1`), never models of other programs, all at the same time (a big model takes over a second). | The owner wants to trade speed for quality without restarting. The measured speed shows what a model really does on this PC; keeping the conversation lets the owner compare models with "Another reply". The memory of the old model is not needed any more (D30: normal use of the PC comes first). |
 | D35 | Fine-tuning toolchain (P5-1, decided on paper): TRL + PEFT + transformers + bitsandbytes on PyTorch, in a separate environment `.venv-train` that only the training PC gets (`chatsim setup --train`, after asking). QLoRA by default, plain LoRA when the GPU has room. The starting recipe, the pins and the three ways to serve the result with Ollama (adapter line, GGUF adapter, merged model) are in `docs/TRAINING.md`. Training runs offline (`HF_HUB_OFFLINE`, no telemetry, `report_to="none"`) and keeps every copy of chat text inside the vault. | Every part is permissive (read from the wheel metadata of the exact versions), except `tqdm` (MPL-2.0 AND MIT, allowed by the owner, Q11), and runs on Windows directly; TRL reads the records that `export-finetune` already writes, so the wrapper stays thin. Unsloth needs an AGPL-3.0 helper (rule 4) and LLaMA-Factory adds a UI and many packages that chatsim does not need. A separate environment keeps the app's `.venv` small and free of training code, and PCs that do not train never install it. Ollama advises adapters that are not QLoRA for its `ADAPTER` line, so the smoke test on the training PC decides how a version is served. |
 | D36 | One person, one kind of export (P8-1): a person saved from a LINE PC export takes no LINE phone export, and the other way round; `import` explains this and suggests importing the phone export as a new person (`--person NEW_ID`), comparing with `stats`, and removing the PC one when the phone one is complete (`docs/LINE_PHONE_FORMAT.md`). | The store already refuses another parser (D15). The two apps write placeholders, calls and notices differently (`Stickers` against `[貼圖]`), so the same message would get two keys and be stored twice. A shared form for both importers is not worth it: the phone export is usually the longer one, so it can replace the PC one. |
+| D37 | Group chats (P8-4): a saved chat with `"kind": "group"`; `import --group` (id from `--person` or the header). One member is simulated at a time (`--as`, the member box, the web page's list; default the member who wrote most). Members are numbered in the saved order; numbers, never names, go into files, stats, logs and the index (`m<N>` in its role column); names appear only in prompts, the chat and `members`. In prompts, datasets and the live conversation every line of the others starts with the writer's name; a group has its own system prompts. New members of a later export are added at the end. Chats between two people are unchanged, and so are their indexes. | The owner asked for group chats (2027-01-01) without choosing between one member and the whole group; one member was the roadmap's default and fits the existing roles. The model needs to know who said what in a group, and the names in the text ("小華你呢") only make sense with names as labels. Numbers keep names out of what agents may read (D11) and out of the index file. Leaving the two-person format alone avoids rebuilding the owner's indexes. |
 
 ## 10. Open questions for the owner
 
 * **Q1 UI**: answered 2026-12-31 ("whichever is best"): a local web page, D27. The owner found it not easy to use (2027-01-01): a desktop window was added, D32.
 * **Q2 Phone export**: moved to a later phase by the owner (2026-12-31). A sample came on 2027-01-01 (Traditional Chinese interface; format in `docs/LINE_PHONE_FORMAT.md`).
-  Still wanted, with names and text changed: the cases listed at the end of that file (several-line message, photo, file, voice, calls, unsent, 12-hour time, English interface).
+  Still wanted, with names and text changed: the cases listed at the end of that file (several-line message, photo, file, voice, calls, unsent, 12-hour time, English interface),
+  and the first lines and a few notices of a group chat, from the phone and from the PC (D37: group notices are not confirmed yet).
 * **Q3 Fine-tune hardware**: which PC will train, and how much VRAM does its NVIDIA GPU have? (`setup.bat --check` on each PC prints it.) Training stays local (rule 2: no GPU rental, the chats would leave the PC).
   P5 waits for this answer. The development PC has no NVIDIA GPU, so it cannot train in a useful time. The resource principle for training is decided (D30).
 * **Q4 Reply style**: answered 2026-12-31 (defaults kept): 1-3 short bubbles, at most 5 shown. The settings in DESIGN section 6 change the behaviour further.
@@ -265,6 +275,17 @@ Check the exact version's license when adding anything:
 4. If you must stop in the middle, write down exactly where you are in the handoff log (files touched, what works, what does not).
 
 ## 12. Handoff log (newest first)
+
+* **2027-01-01, Claude (sixth session): group chats (P8-4).**
+  The owner answered: `tqdm` is allowed (Q11), group chats are wanted, and the documents must let another agent take over.
+  * Group chats (D37, DESIGN section 18): `import --group`, `members`, `--as` on the commands that simulate someone, a member box in the window and
+    a member list on the web page. Code: `dataset.Person` (members, `choose`, speaker keys, labels, `exchanges`), group prompts in `prompts.py`,
+    labelled lines in `simulate.build_messages` and `dataset.to_chat`, member keys in the index, `stats` by member number, `store`/`importing` `kind`.
+    Chats between two people and their indexes are unchanged (checked: same ids, same labels in the index meta).
+  * Tests: `tests/test_groups.py` (20) and a window test; 299 tests green with the system Python (9 pack tests skipped: no `cryptography` there).
+  * By hand, invented group in a scratch vault, real Ollama: `sniff`, `import --group`, `stats` (member numbers only), `index` (73 exchanges in 12 s with
+    qwen3-embedding:0.6b), `chat --as` with qwen3:8b on the CPU: first reply 27 s (14 s loading), the next 2.8 s, in the member's own invented words.
+  * Not known yet: how group notices look in real exports (Q2).
 
 * **2027-01-01, Claude (fifth session): P5-1 drafted; P8 detailed; P8-1 built.**
   The owner asked what is left, then to finish everything.

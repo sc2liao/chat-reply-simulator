@@ -1,9 +1,9 @@
 # DESIGN
 
-Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`) and P7 (local web page, desktop window with
-model management) are implemented and tested.
-P5 (fine-tuning; toolchain and recipe in `docs/TRAINING.md`) and P8 (more importers; task details in `docs/ROADMAP.md`) are design only. Keep this file true. When a decision changes, edit it here and add a line to the
-decision log in `AGENTS.md`.
+Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`), P7 (local web page, desktop window with
+model management), P8-1 (LINE phone importer) and P8-4 (group chats, section 18) are implemented and tested.
+P5 (fine-tuning; toolchain and recipe in `docs/TRAINING.md`) is design only; the rest of P8 is described in `docs/ROADMAP.md`.
+Keep this file true. When a decision changes, edit it here and add a line to the decision log in `AGENTS.md`.
 
 ## 1. What the program does
 
@@ -33,7 +33,7 @@ Vault layout (everything except `adapters/` exists today):
   persons/<id>/
     person.json               names, counts, import log, redaction profile, parser
     messages.jsonl            one message per line (redacted text)
-    datasets/                 (P2) <role>-<split>.jsonl + .meta.json, rebuildable
+    datasets/                 (P2) <role>-<split>.jsonl + .meta.json (a group member: them-member<N>-<split>), rebuildable
     index.sqlite              (P4) embedding vectors (no text), rebuildable
     evals/                    (P4) candidates-<role>-<time>.jsonl + .meta.json, blind-tests.jsonl (scores only)
     adapters/<base-slug>/vNNNN/   (P5) LoRA adapters and manifests
@@ -57,9 +57,10 @@ Command-line options beat settings, settings beat the hardware tier.
 * `Exchange(context, reply)`: a reply turn plus up to **4** previous turns of the same session (`clean.iter_exchanges`).
   The reply must contain real text, and by default must answer the other side (it skips the person's own follow-ups and conversation openers).
   "Real text" means something typed is left after removing the redaction tokens: a message that was only a link (`<URL>`) does not count, an emoji or "?" does (decision D21).
-* Stats and logs use the roles `me` (vault owner) and `them` (saved person), never names.
+* Stats and logs use the roles `me` (vault owner) and `them` (saved person), never names; in a group chat `me` and `member1`, `member2`, ...
 
-`person.json` fields: `schema_version`, `id`, `display_name` (the other person), `me_name`, `participants`, `source_format`,
+`person.json` fields: `schema_version`, `id`, `kind` (only in a group chat: `"group"`, section 18), `display_name` (the other person,
+or the group's name), `me_name`, `participants` (every sender; in a group new members are added at the end), `source_format`,
 `parser` (importer name and version, e.g. `line_pc-v3`), `redaction_profile`, `created`, `updated`, `first_ts`, `last_ts`,
 `counts` (`total` + per kind), `imports[]` (sha256, bytes, format, parser, parsed, added, duplicates, dropped_empty, system_events,
 events (skipped notices by type), redact_mode, redactions, at).
@@ -398,3 +399,31 @@ delete `.venv` on Windows (decision D33). It asks before every removal; `--check
 The code folder stays: delete it by hand. Each step ends as `ok`, `done`, `plan` (`--check`), `keep` (the owner said no, or not asked for) or `TODO`;
 the exit code is 1 while a TODO is left. After a double-click, `uninstall.bat` and `setup.bat` keep their window open at the end, so the summary
 can be read; when they are started from a console or with options, they do not wait.
+
+## 18. Group chats (P8-4, decision D37)
+
+A group chat is saved like a person, with `"kind": "group"` in `person.json`. Chats between two people are unchanged (no `kind`).
+
+* **Import**: `import FILE --me NAME --group` (the window ticks "A group chat" by itself when more than two people wrote). The id comes from
+  `--person ID`, else from the group's name in the file's header (LINE phone export); a LINE PC export has no header, so it needs `--person`.
+  Without `--group`, a file with more than two writers stops with a message that names both ways out (`--group`, or `--names` when a name
+  was read wrongly). A group and a chat of two never mix in one saved id. A later export may bring new members: they are added at the end
+  of `participants`, so the numbers of the others stay. The other checks are the same as for two people (D15, D20, D36).
+* **Members**: everyone in `participants` except the owner, numbered from 1 in that order (`chatsim members ID` lists them).
+  Numbers name members in files, stats and logs (`member3`, `them-member3-train.jsonl`, the index), so no name is written where an agent
+  may read it (D11). Names are used only where the owner reads: prompts, the chat, the member list.
+* **Whom to simulate**: one member at a time: `--as NAME` or `--as NUMBER` on `chat`, `export-finetune`, `eval-*` and `blind-test`;
+  the member box in the window; a member list on the web page. Without a choice the window and the page take the member who wrote most.
+  Role "them" is that member; role "me" ("suggest my reply") needs no member for datasets and evaluation, but a conversation always has
+  one member on the other side.
+* **Speaker keys** (`dataset.Person.key_of`): `me`, `them` (a chat of two) or `m<N>` (member N). They are the dialog keys in
+  `retrieve.render_dialog` and the `role` column of the index, so one group index serves every member and holds no names.
+  `chatsim index ID` indexes every member and you; `--as` limits it to one member.
+* **Prompts**: a group has its own system prompts (`prompts._GROUP_SYSTEM`) that name the member being simulated. In examples, datasets and
+  the live conversation each line of the others starts with the writer's name ("小華：..."); the simulated member's own lines have none.
+  The same rendering is used for fine-tuning records (`dataset.to_chat` with `label_of`), so a model trained on a group sees at chat time
+  what it saw in training. A name the model writes at the start of a reply line is removed (`simulate.label_pattern`).
+* **Notices**: group notices (joined, left, invited, renamed) in the LINE phone export are lines without a sender and are skipped like
+  other notices. Their exact form in both exports is not confirmed yet: a group sample with names and text changed is wanted (Q2).
+* Not built: simulating the whole group (who writes next, and what). The owner can ask for it later; the speaker keys already allow it.
+

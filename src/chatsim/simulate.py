@@ -4,6 +4,7 @@ Prompt (DESIGN section 6): system text for the role and language + a block of re
 exchanges (from retrieve.ExamplePicker) + the live conversation as user/assistant messages.
 The reply is split on newlines into bubbles (decision D10). The program only shows replies;
 it never sends anything to anyone (AGENTS.md, rule 3), and the live conversation is not saved.
+In a group chat (D37) the lines of the others carry the writer's name, as in the datasets (dataset.to_chat).
 """
 from __future__ import annotations
 
@@ -15,35 +16,44 @@ from .dataset import Person, bubble_text
 from .llm import ChatResult, OllamaClient, strip_think
 from .metrics import simplified_to_traditional
 from .models import Exchange
-from .prompts import LANG_ZH_HANT, check_role, examples_intro, labels, system_prompt
+from .prompts import LANG_ZH_HANT, check_role, colon, examples_intro, labels, system_prompt
 from .retrieve import Dialog, ExamplePicker, render_dialog, turn_dialog
 
 MAX_BUBBLES = 5
+_LABEL_WORDS = ("對方", "我", "Them", "Me", "them", "me", "THEM", "ME")
 _LABEL_RE = re.compile(r"^\s*(?:對方|我|Them|Me|them|me|THEM|ME)\s*[:：]\s*")
 _QUOTES = {"「": "」", "『": "』", '"': '"', "“": "”"}
 
 
+def label_pattern(names: Sequence[str] = ()) -> "re.Pattern[str]":
+    """A speaker label at the start of a line ("對方：", "Me:", and in a group "<name>："), to remove from replies."""
+    if not names:
+        return _LABEL_RE
+    words = sorted({w for w in tuple(names) + _LABEL_WORDS if w.strip()}, key=len, reverse=True)
+    return re.compile(r"^\s*(?:" + "|".join(re.escape(w) for w in words) + r")\s*[:：]\s*")
+
+
 @dataclass
 class LiveTurn:
-    role: str                     # "me" or "them"
+    role: str                     # "me", "them" (the simulated one) or "m<N>" (another member of a group)
     bubbles: List[str] = field(default_factory=list)
 
 
-def live_dialog(transcript: Sequence[LiveTurn]) -> Dialog:
-    return [(t.role, list(t.bubbles)) for t in transcript]
-
-
-def colon(language: str) -> str:
-    return "：" if language == LANG_ZH_HANT else ": "
+def live_dialog(transcript: Sequence[LiveTurn], person: Optional[Person] = None) -> Dialog:
+    """The live conversation as a dialog of speaker keys (with `person`: "them" becomes a group member's key)."""
+    if person is None:
+        return [(t.role, list(t.bubbles)) for t in transcript]
+    return [(person.live_key(t.role), list(t.bubbles)) for t in transcript]
 
 
 def examples_block(examples: Sequence[Exchange], person: Person, role: str, language: str, context_turns: int) -> str:
     """The examples as short transcripts, one bubble per line with a speaker label."""
-    lab = labels(language)
+    lab = person.speaker_labels(labels(language))
+    key = person.role_key(role)
     word = "例" if language == LANG_ZH_HANT else "Example"
-    parts = [examples_intro(role, language)]
+    parts = [examples_intro(role, language, lab[key] if person.is_group else None)]
     for i, ex in enumerate(examples, 1):
-        dialog = turn_dialog(ex.context[-context_turns:], person) + [(role, [bubble_text(b) for b in ex.reply.bubbles])]
+        dialog = turn_dialog(ex.context[-context_turns:], person) + [(key, [bubble_text(b) for b in ex.reply.bubbles])]
         parts.append(f"{word} {i}\n" + render_dialog(dialog, lab, colon(language)))
     return "\n\n".join(parts)
 
@@ -57,15 +67,20 @@ def build_messages(
     live_turns: int = 8,
     example_context_turns: int = 2,
 ) -> List[Dict[str, str]]:
-    """Chat messages for Ollama. The side being simulated (`role`) is the assistant."""
+    """Chat messages for Ollama. The side being simulated (`role`) is the assistant.
+    In a group chat the user lines start with the writer's name, as in the datasets."""
     check_role(role)
-    system = system_prompt(role, language)
+    lab = person.speaker_labels(labels(language)) if person.is_group else None
+    system = system_prompt(role, language, lab[person.role_key(role)] if lab else None)
     if examples:
         system += "\n\n" + examples_block(examples, person, role, language, example_context_turns)
     msgs: List[Dict[str, str]] = [{"role": "system", "content": system}]
     for t in transcript[-live_turns:]:
         r = "assistant" if t.role == role else "user"
-        text = "\n".join(b for b in t.bubbles if b)
+        bubbles = [b for b in t.bubbles if b]
+        if lab is not None and r == "user":
+            bubbles = [lab[person.live_key(t.role)] + colon(language) + b for b in bubbles]
+        text = "\n".join(bubbles)
         if not text:
             continue
         if msgs[-1]["role"] == r:
@@ -77,9 +92,9 @@ def build_messages(
     return msgs
 
 
-def clean_bubble(line: str, language: str) -> str:
+def clean_bubble(line: str, language: str, label_re: Optional["re.Pattern[str]"] = None) -> str:
     """One output line as a bubble: no speaker label, no wrapping quotes; Simplified repaired for Traditional chats."""
-    s = _LABEL_RE.sub("", line.strip())
+    s = (label_re or _LABEL_RE).sub("", line.strip())
     if len(s) >= 2 and s[0] in _QUOTES and s.endswith(_QUOTES[s[0]]):
         s = s[1:-1].strip()
     if language == LANG_ZH_HANT:
@@ -87,22 +102,23 @@ def clean_bubble(line: str, language: str) -> str:
     return s
 
 
-def split_bubbles(text: str, language: str) -> List[str]:
-    bubbles = [clean_bubble(line, language) for line in strip_think(text).split("\n")]
+def split_bubbles(text: str, language: str, label_re: Optional["re.Pattern[str]"] = None) -> List[str]:
+    bubbles = [clean_bubble(line, language, label_re) for line in strip_think(text).split("\n")]
     return [b for b in bubbles if b][:MAX_BUBBLES]
 
 
 class BubbleStream:
     """Turns streamed text into finished bubbles as soon as each line ends."""
 
-    def __init__(self, language: str, on_bubble: Callable[[str], None]):
+    def __init__(self, language: str, on_bubble: Callable[[str], None], label_re: Optional["re.Pattern[str]"] = None):
         self.language = language
         self.on_bubble = on_bubble
+        self.label_re = label_re
         self.buffer = ""
         self.bubbles: List[str] = []
 
     def _emit(self, line: str) -> None:
-        b = clean_bubble(line, self.language)
+        b = clean_bubble(line, self.language, self.label_re)
         if b and len(self.bubbles) < MAX_BUBBLES:
             self.bubbles.append(b)
             self.on_bubble(b)
@@ -164,6 +180,7 @@ class Simulator:
         self.keep_alive = keep_alive
         self.cpu_threads = cpu_threads
         self._kept: Dict[str, List[Exchange]] = {}
+        self.label_re = label_pattern(person.members) if person.is_group else _LABEL_RE
 
     def picker(self, role: str) -> Optional[ExamplePicker]:
         if role not in self.pickers and self.picker_factory is not None:
@@ -181,7 +198,7 @@ class Simulator:
         elif self.refresh == "start" and role in self._kept:
             examples = self._kept[role]
         else:
-            examples = picker.pick(live_dialog(transcript), self.examples)
+            examples = picker.pick(live_dialog(transcript, self.person), self.examples)
             self._kept[role] = examples
         msgs = build_messages(self.person, role, transcript, examples, self.language,
                               self.live_turns, self.example_context_turns)
@@ -200,8 +217,8 @@ class Simulator:
             options["num_thread"] = self.cpu_threads
         if on_bubble is None:
             result = self.client.chat(self.model, msgs, options=options, keep_alive=self.keep_alive)
-            return split_bubbles(result.text, self.language), result
-        stream = BubbleStream(self.language, on_bubble)
+            return split_bubbles(result.text, self.language, self.label_re), result
+        stream = BubbleStream(self.language, on_bubble, self.label_re)
         result = self.client.chat(self.model, msgs, options=options, keep_alive=self.keep_alive, on_text=stream.feed)
         return stream.finish(), result
 

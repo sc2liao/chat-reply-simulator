@@ -177,7 +177,8 @@ class LinePcImporter:
         covered = sum(c for _, c in candidates)
         if not candidates or covered / total < MIN_COVERAGE:
             raise ImporterError(
-                'Could not tell who the participants are from the file. Pass them with --names "A,B".'
+                'Could not tell who the participants are from the file. Pass them with --names "A,B" '
+                "(in a group chat: every member who wrote, and add --group)."
             )
         names = [t for t, _ in candidates]
         # A name that contains a space shows up as "Mary" + the same second word every time.

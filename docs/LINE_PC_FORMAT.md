@@ -83,7 +83,10 @@ after redaction; they do not count as replies, see `models.has_own_text`).
 * Other LINE notices that were not in the reference export (album, note, poll, location, voice message, other payment texts):
   they are stored as typed text until a sample shows their exact form.
 * LINE phone exports: a different, tab-separated format, described in `docs/LINE_PHONE_FORMAT.md` (importer `line_phone`, P8-1).
-* Group chats: more than two names are detected, but `import` accepts exactly two for now.
+* Group chats (P8-4, D37): imported with `--group --person ID` (a PC export has no header with the group's name). Up to 8 writers are
+  detected by themselves; in a bigger group, or when a quiet member writes under 2% of the lines, pass every writer with `--names`.
+  Group notices (joined, left, invited, renamed) have not been seen in a PC export yet: until a sample shows their form, a notice written
+  as `HH:MM <name> <notice>` is stored as if that member typed it. A group sample with names and text changed would settle it.
 
 ## Adding another format
 

@@ -21,7 +21,7 @@ from chatsim.cli import main
 from chatsim.importing import prepare_import, save_import
 from chatsim.settings import load_overrides, set_value
 from chatsim.store import Vault, slugify
-from samples import ME, OTHER, synthetic_line_pc
+from samples import GROUP_MEMBERS, ME, OTHER, synthetic_line_pc, synthetic_line_pc_group
 from stub_ollama import StubOllama
 
 try:
@@ -162,6 +162,39 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(app.people.set(pid, "search"), "by meaning")
         self.pump(lambda: any("embedding" in n for n in app.notes))       # the conversation now uses the index
         dialog.destroy()
+        self.assertEqual(self.errors, [])
+
+    def test_group_chat_import_and_member_box(self):
+        group = self.dir / "group.txt"
+        group.write_text(synthetic_line_pc_group(), encoding="utf-8")
+        app = self.make_app(imported=False)
+        self.pump(lambda: app.overview)
+        dialog = app.open_import(group)
+        dialog.withdraw()
+        self.pump(lambda: dialog.sniffed is not None)
+        self.assertEqual(len(dialog.names), 4)
+        self.assertTrue(dialog.group_var.get())                 # more than two people: a group chat
+        dialog.me_var.set(ME)
+        dialog._me_changed()
+        self.assertEqual(dialog.pid_var.get(), "")              # a PC export does not name the group
+        dialog.do_import()
+        self.assertIn("Type an id for the group", dialog.result.cget("text"))
+        dialog.pid_var.set("weekend")
+        dialog.do_import()
+        self.pump(lambda: dialog.done)
+        dialog.destroy()
+        self.pump(lambda: app.conv is not None and not app.busy and app.person is not None)
+        self.assertEqual(app.people.item("weekend", "text"), "weekend (group)")
+        self.assertTrue(app.member_frame.winfo_manager())       # the member box is shown for a group
+        self.assertEqual(app.member_var.get(), app.person.most_active_member())
+        self.assertEqual(sorted(app.member_box.cget("values")), sorted(GROUP_MEMBERS))
+        app.member_var.set("大雄")
+        app._member_changed()
+        self.pump(lambda: app.conv is not None and not app.busy and app.person.member == "大雄")
+        self.assertIn("Simulating 大雄 in the group weekend", app.chat.notes()[0])
+        self.send(app, "在嗎")
+        self.assertEqual(app.chat.bubbles()[-2:], [("left", "好啊～"), ("left", "你呢？")])
+        self.assertIn("扮演「大雄」", self.stub.chat_bodies()[-1]["messages"][0]["content"])
         self.assertEqual(self.errors, [])
 
     def test_models_and_settings_dialogs(self):

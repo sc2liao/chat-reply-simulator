@@ -27,7 +27,7 @@ from . import __version__
 from .index import FILE_NAME as INDEX_FILE
 from .index import EmbeddingIndex
 from .models import Message
-from .store import StoreError, Vault, inside_git_worktree, validate_person_id, write_text_file
+from .store import KIND_PERSON, StoreError, Vault, inside_git_worktree, validate_person_id, write_text_file
 
 MAGIC = b"CHATSIM-PACK\n"
 FORMAT = 1
@@ -201,6 +201,7 @@ def unpack(vault: Vault, path: Path, passphrase: str, person: Optional[str] = No
             participants=meta.get("participants", []), source_format=meta.get("source_format", ""),
             messages=messages, redaction_profile=meta.get("redaction_profile"), parser=meta.get("parser"),
             import_info={"format": "pack", "sha256": sha, "parser": meta.get("parser"), "parsed": len(messages)},
+            kind=meta.get("kind", KIND_PERSON),
         )
         new, added, total = False, res["added"], res["total"]
     else:

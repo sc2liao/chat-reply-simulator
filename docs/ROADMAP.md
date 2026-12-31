@@ -150,7 +150,7 @@ downloads and removals only after a question; closing frees only chatsim's model
 | P8-1 | LINE phone export importer (`importers/line_phone.py`, parser `line_phone-v1`). Moved to a later phase by the owner (2026-12-31); a sample came on 2027-01-01 (Traditional Chinese interface) and the format is in `docs/LINE_PHONE_FORMAT.md`. **DONE (2027-01-01)**; the rules marked *expected* there are built as written and are checked with the next sample. |
 | P8-2 | LINE PC export in other interface languages (Chinese): needs a sample. |
 | P8-3 | Telegram JSON (`result.json`) and WhatsApp `.txt` importers. |
-| P8-4 | Group chats: more than two participants; "simulate member X" with the others as context; the `import` command drops its exactly-two check. |
+| P8-4 | Group chats: more than two participants; "simulate member X" with the others as context. **DONE (2027-01-01)**, D37, DESIGN section 18. Whole-group simulation (who writes next) is not built. |
 | P8-5 | "Ask the chat": questions answered from a person's history using the retrieval index; chat insights. |
 | P8-6 | Linux check: paths, `nvidia-smi`, run the tests on Linux. Needs a Linux PC, or WSL on Windows (new software: the owner's OK first). |
 
@@ -193,12 +193,18 @@ Details (written 2027-01-01, before any code; adjust them while building):
 Acceptance (both): invented samples for every layout in `tests/samples.py`; the same checks as LINE (redaction after parsing, `seq` after redaction,
 no message text in any output, an importer `version`); the owner checks one real export with `sniff` and `import --dry-run`, which print counts only.
 
-**P8-4 Groups**
-* `import FILE --me NAME --group ID` accepts more than two participants; `person.json` gets `kind: "group"` and `members`. Two-person imports stay as today.
-* Simulate a member: `chat ID --as NAME` (in the window: a member list). For member X the replies are X's turns, the context is the turns before them
-  from anyone, each line labelled with a short member label, so the model sees who said what.
-* Datasets, index and stats per member: index ids include the member; stats and logs number the members (`member1`, ...) instead of naming them (D11).
-* Ask the owner when it starts: simulate one member (as above) or the whole group (who writes next, and what)? Is "suggest my reply" wanted in groups?
+**P8-4 Groups** (DONE 2027-01-01; as built, D37 and DESIGN section 18)
+* `import FILE --me NAME --group [--person ID]` accepts more than two participants; `person.json` gets `kind: "group"`; `participants` grows
+  when a later export brings new members (added at the end, so member numbers stay). Two-person imports stay as they were.
+* Simulate a member: `chat ID --as NAME|NUMBER` (the window: a member box; the web page: a member list; default the member who wrote most).
+  For member X the replies are X's turns, the context is the turns before them from anyone, and each line of the others starts with the
+  writer's name, so the model sees who said what. The same in datasets (`to_chat`) and at chat time.
+* Datasets, index and stats per member: the index's role column is `m<N>`; files and stats number the members (`member1`, `them-member3-train.jsonl`)
+  instead of naming them (D11). `chatsim members ID` lists numbers and names for the owner.
+* The owner said yes to group chats without choosing between one member and the whole group; one member was built (the plan's default).
+  "Suggest my reply" works in groups too. Open: whole-group simulation; group notices in a real export (sample wanted, Q2).
+* Tests: `tests/test_groups.py` (import, members, prompts, datasets, index without names, stats, CLI, window logic, web page) and a window
+  test in `tests/test_gui.py`; checked by hand with the real Ollama on the invented group (index 12 s, replies in the member's own words).
 
 **P8-5 Ask the chat**
 * `chatsim ask PERSON "QUESTION"` and an Ask tab in the window. The question is embedded and compared with windows of the chat (about 10 turns each,

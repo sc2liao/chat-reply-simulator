@@ -122,3 +122,47 @@ SAMPLE_LINE_PHONE_12H = (
     "下午12:10\t小明\t午餐\n"
     "下午9:05\t小華\t晚安\n"
 )
+
+# A group chat (P8-4), all invented: ME and three members; each member answers in their own words,
+# so tests can tell whose replies became examples.
+GROUP_MEMBERS = ("小華", "阿美", "大雄")
+GROUP_LINES = {
+    "小華": ("好啊～", "我也要", "哈哈哈", "可以啊～"),
+    "阿美": ("我晚點到喔", "誰要買飲料？", "我帶點心", "收到！"),
+    "大雄": ("我不行QQ", "下次吧", "幾點？", "在路上了"),
+}
+
+
+def synthetic_line_pc_group(days=10, seed=11, start=date(2026, 4, 6), members=GROUP_MEMBERS):
+    """An invented LINE PC export of a group chat: ME asks, two or three members answer, a minute apart."""
+    rng = random.Random(seed)
+    weekdays = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+    out = []
+    for d in range(days):
+        day = start + timedelta(days=d)
+        out.append(f"{day:%Y.%m.%d} {weekdays[day.weekday()]}")
+        minute = 19 * 60 + rng.randrange(0, 30)
+        for _ in range(rng.randrange(2, 4)):
+            hh, mm = divmod(minute, 60)
+            out.append(f"{hh:02d}:{mm:02d} {ME} {rng.choice(ME_LINES)}")
+            for k, member in enumerate(rng.sample(members, rng.randrange(2, len(members) + 1))):
+                hh, mm = divmod(minute + 1 + k, 60)
+                out.append(f"{hh:02d}:{mm:02d} {member} {rng.choice(GROUP_LINES.get(member, THEM_LINES))}")
+            minute += rng.randrange(8, 15)
+    return "\n".join(out) + "\n"
+
+
+# A LINE phone export of a group chat: the header names the group (no 與). The line without a sender
+# (someone joined) is a notice. 5 messages from 4 people.
+SAMPLE_LINE_PHONE_GROUP = (
+    "[LINE] 週末小組的聊天記錄\n"
+    "儲存日期： 2026/03/01 09:00\n"
+    "\n"
+    "2026/02/07（六）\n"
+    "10:00\t小明\t早安各位\n"
+    "10:01\t小華\t早～\n"
+    "10:02\t阿美\t今天去哪？\n"
+    "10:03\t大雄加入群組\n"
+    "10:05\t大雄\t大家好\n"
+    "10:06\t小明\t歡迎！\n"
+)

@@ -20,18 +20,19 @@ from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 from .dataset import Person, bubble_text, turn_text
 from .models import Exchange, Turn
 
-Dialog = List[Tuple[str, List[str]]]        # [(role "me"/"them", [bubbles]), ...]
+Dialog = List[Tuple[str, List[str]]]        # [(speaker key "me"/"them"/"m<N>", [bubbles]), ...] (Person.key_of)
 
 _WORD_RE = re.compile(r"[A-Za-z0-9']+")
 _CJK_RUN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
 
 
 def turn_dialog(turns: Sequence[Turn], person: Person) -> Dialog:
-    return [(person.role_of(t.sender), [bubble_text(b) for b in t.bubbles]) for t in turns]
+    return [(person.key_of(t.sender), [bubble_text(b) for b in t.bubbles]) for t in turns]
 
 
 def render_dialog(dialog: Dialog, labels: Dict[str, str], sep: str = "：") -> str:
-    """One line per bubble: "<label><sep><bubble>". The same rendering is used for the index and the query."""
+    """One line per bubble: "<label><sep><bubble>". The same rendering is used for the index and the query.
+    `labels` holds every speaker key of the dialog (Person.speaker_labels)."""
     return "\n".join(f"{labels[role]}{sep}{b}" for role, bubbles in dialog for b in bubbles if b)
 
 
@@ -116,7 +117,7 @@ class ExamplePicker:
         name: str = "lexical",
     ):
         self.person = person
-        self.labels = labels
+        self.labels = person.speaker_labels(labels)       # a group adds its members' names
         self.query_turns = query_turns
         self.name = name
         self.exchanges = [e for e in exchanges if before is None or e.reply.start < before]

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 from . import hw
-from .dataset import Person, build_exchanges
+from .dataset import Person
 from .index import FILE_NAME as INDEX_FILE
 from .index import EmbeddingIndex, EmbeddingSearch
 from .llm import OllamaClient, OllamaError
@@ -146,8 +146,8 @@ def picker_factory(
             if notes is not None:
                 notes.append(f"{role}: no examples")
             return None
-        exchanges = build_exchanges(person.messages, person.me, person.other, person.name_of(role),
-                                    context_turns=context_turns)
+        key = person.role_key(role)                  # "me", "them", or a group member's "m<N>" (the index's role)
+        exchanges = person.exchanges(role, context_turns)
         why = ""
         if retrieval in ("auto", "embedding"):
             info = index.info()
@@ -155,14 +155,16 @@ def picker_factory(
                 why = "no embedding index yet (chatsim index PERSON builds one)"
             elif info.get("model") != rt.embedding_model:
                 why = f"the index was built with {info.get('model')}, not {rt.embedding_model} (chatsim index PERSON --rebuild)"
-            elif not info.get("items", {}).get(role):
-                why = f"the index has no '{role}' replies (chatsim index PERSON --role both)"
+            elif not info.get("items", {}).get(key):
+                why = (f"the index has no replies of member {key[1:]} yet (chatsim index PERSON --as {key[1:]})"
+                       if person.is_group and key != "me" else
+                       f"the index has no '{role}' replies (chatsim index PERSON --role both)")
             elif not model_installed():
                 why = f"{rt.embedding_model} is not installed (ollama pull {rt.embedding_model})"
             else:
                 picker = ExamplePicker(
                     person, exchanges, labs, query_turns=int(info.get("query_turns") or QUERY_TURNS),
-                    scorer_factory=lambda ex, texts: EmbeddingSearch(index, rt.client, rt.embedding_model, role, ex, texts,
+                    scorer_factory=lambda ex, texts: EmbeddingSearch(index, rt.client, rt.embedding_model, key, ex, texts,
                                                                      keep_alive=rt.keep_alive, options=rt.ollama_options()),
                     before=before, name="embedding",
                 )

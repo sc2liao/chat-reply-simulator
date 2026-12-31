@@ -8,6 +8,10 @@ query_turns makes it start over (vectors of different models cannot be compared)
 Search is brute-force cosine similarity in pure Python (no numpy, decision D9).
 The index holds no message text, only ids, roles, reply times and vectors; it is still private
 (it is derived from the chat) and stays in the vault like everything else.
+
+The `role` column holds the speaker key of the one who replies (dataset.Person.role_key): "me" or "them" in a
+chat of two, "me" or "m<N>" (member N) in a group chat (D37), so one group index serves every member and holds
+no names. A group's index also records prompts.GROUP_SPEAKERS, the way its members are labelled.
 """
 from __future__ import annotations
 
@@ -18,12 +22,14 @@ import math
 import operator
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from .dataset import Person, build_exchanges, turn_text
+from .dataset import Person, turn_text
 from .llm import OllamaClient, OllamaError
 from .models import Exchange
+from .prompts import GROUP_SPEAKERS
 from .retrieve import render_dialog, turn_dialog
 
 FORMAT = "1"
@@ -42,6 +48,7 @@ def normalize(vec: Sequence[float]) -> array.array:
 
 
 def context_text(ex: Exchange, person: Person, labels: Dict[str, str], query_turns: int) -> str:
+    """`labels`: every speaker key of the chat (Person.speaker_labels)."""
     return render_dialog(turn_dialog(ex.context[-query_turns:], person), labels)
 
 
@@ -92,9 +99,14 @@ class EmbeddingIndex:
         keep_alive: Union[str, int] = "5m",
         options: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, int]:
-        """Bring the index up to date for `roles`. Returns {"added", "kept", "removed", "rebuilt"}."""
+        """Bring the index up to date for `roles`: "me", "them" (in a group: the chosen member) or "members"
+        (in a group: every member; in a chat of two the same as "them"). Only the roles given are touched.
+        `labels`: prompts.labels of the chat's language. Returns {"added", "kept", "removed", "rebuilt"}."""
         settings = {"format": FORMAT, "model": model, "query_turns": str(query_turns),
                     "labels": json.dumps(labels, ensure_ascii=False, sort_keys=True)}
+        if person.is_group:
+            settings["speakers"] = GROUP_SPEAKERS          # member names are not stored, only how they are used
+        speaker_labels = person.speaker_labels(labels)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as con:
             meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
@@ -109,19 +121,24 @@ class EmbeddingIndex:
 
             todo: List[Tuple[str, str, str, str]] = []      # (id, role, reply_ts, text)
             kept = removed = 0
+            targets: List[Tuple[str, Person, str]] = []      # (key in the index, the chat as seen by it, role)
             for role in roles:
-                exchanges = build_exchanges(person.messages, person.me, person.other, person.name_of(role),
-                                            context_turns=context_turns)
+                if role == "members" and person.is_group:
+                    targets += [(f"m{i}", replace(person, member=name), "them") for i, name in enumerate(person.members, 1)]
+                else:
+                    role = "them" if role == "members" else role
+                    targets.append((person.role_key(role), person, role))
+            for key, who, role in targets:
                 wanted = {}
-                for ex in exchanges:
-                    text = context_text(ex, person, labels, query_turns)
-                    wanted[exchange_id(role, text, ex)] = (ex.reply.start, text)
-                have = {r[0] for r in con.execute("SELECT id FROM items WHERE role = ?", (role,))}
+                for ex in who.exchanges(role, context_turns):
+                    text = context_text(ex, person, speaker_labels, query_turns)
+                    wanted[exchange_id(key, text, ex)] = (ex.reply.start, text)
+                have = {r[0] for r in con.execute("SELECT id FROM items WHERE role = ?", (key,))}
                 gone = have - wanted.keys()
                 con.executemany("DELETE FROM items WHERE id = ?", [(i,) for i in gone])
                 removed += len(gone)
                 kept += len(have & wanted.keys())
-                todo.extend((i, role, ts, text) for i, (ts, text) in wanted.items() if i not in have)
+                todo.extend((i, key, ts, text) for i, (ts, text) in wanted.items() if i not in have)
 
             texts = sorted({t for _, _, _, t in todo})
             vectors: Dict[str, bytes] = {}
@@ -162,6 +179,7 @@ class EmbeddingSearch:
     def __init__(self, index: EmbeddingIndex, client: OllamaClient, model: str, role: str,
                  exchanges: Sequence[Exchange], texts: Sequence[str],
                  keep_alive: Union[str, int] = "10m", options: Optional[Dict[str, Any]] = None):
+        """`role`: the speaker key of the one who replies (Person.role_key), as stored in the index."""
         self.client = client
         self.model = model
         self.keep_alive = keep_alive

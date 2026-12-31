@@ -1,7 +1,7 @@
 """The vault: private per-person storage that lives OUTSIDE the git repository.
 
 Layout:
-    <vault>/persons/<id>/person.json      metadata (names, counts, import log)
+    <vault>/persons/<id>/person.json      metadata (names, counts, import log; "kind": "group" for a group chat)
     <vault>/persons/<id>/messages.jsonl   one JSON message per line (redacted text)
 
 Later phases add more files next to these (index, adapters, ...), see docs/DESIGN.md.
@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 from .models import Message
 
 SCHEMA_VERSION = 1
+KIND_PERSON = "person"       # a chat of two (person.json has no "kind")
+KIND_GROUP = "group"         # a group chat (D37): "kind": "group"
 _RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
 _ID_RE = re.compile(r"[\w\-]{1,64}")   # used with fullmatch: "$" would also accept a final "\n"
 
@@ -181,14 +183,24 @@ class Vault:
         participants: Sequence[str],
         redaction_profile: Optional[str],
         parser: Optional[str],
+        kind: str = KIND_PERSON,
     ) -> None:
         """Raise StoreError if an import with these settings must not be merged into saved person `pid`."""
+        saved_kind = meta.get("kind", KIND_PERSON)
+        if saved_kind != kind:
+            raise StoreError(
+                f"'{pid}' is saved as a {'group chat' if saved_kind == KIND_GROUP else 'chat between two people'}, "
+                f"but this file is imported as a {'group chat' if kind == KIND_GROUP else 'chat between two people'}. "
+                "Use a different --person id if this is another chat"
+                + (", or add --group if this is the same group." if saved_kind == KIND_GROUP else ".")
+            )
         if meta.get("me_name") != me_name:
             raise StoreError(
                 f"Person '{pid}' was saved with you as '{meta.get('me_name')}', not '{me_name}'. "
                 "Use the same --me name, or a different --person id."
             )
-        if sorted(meta.get("participants", [])) != sorted(participants):
+        # A group gains members over time (new members are added to the saved list); a chat of two must match.
+        if kind != KIND_GROUP and sorted(meta.get("participants", [])) != sorted(participants):
             raise StoreError(
                 f"The participants in this file differ from those saved for '{pid}'. "
                 "Use a different --person id if this is another chat."
@@ -226,6 +238,7 @@ class Vault:
         messages: Sequence[Message],
         redaction_profile: Optional[str] = None,
         parser: Optional[str] = None,
+        kind: str = KIND_PERSON,
     ) -> Dict[str, Any]:
         """What `add_import` would do, without writing anything. Raises StoreError like add_import.
 
@@ -241,7 +254,7 @@ class Vault:
                 "in_saved_period": 0, "duplicates_in_saved_period": 0,
             }
         meta = self.load_meta(pid)
-        self._check_compatible(pid, meta, me_name, participants, redaction_profile, parser)
+        self._check_compatible(pid, meta, me_name, participants, redaction_profile, parser, kind)
         existing = self.load_messages(pid)
         have = {m.key() for m in existing}
         first = existing[0].ts if existing else None
@@ -274,8 +287,10 @@ class Vault:
         import_info: Optional[Dict[str, Any]] = None,
         redaction_profile: Optional[str] = None,
         parser: Optional[str] = None,
+        kind: str = KIND_PERSON,
     ) -> Dict[str, Any]:
-        """Merge `messages` into person `pid` (created if new).
+        """Merge `messages` into person `pid` (created if new). `kind` KIND_GROUP saves a group chat (D37):
+        its participants may grow with later imports (new names are added at the end, so member numbers stay).
 
         Messages already stored (same ts/sender/text/seq) are skipped, so importing
         an overlapping or identical export is safe. That key comes from the parser
@@ -291,8 +306,11 @@ class Vault:
         meta: Dict[str, Any]
         if meta_path.is_file():
             meta = self.load_meta(pid)
-            self._check_compatible(pid, meta, me_name, participants, redaction_profile, parser)
+            self._check_compatible(pid, meta, me_name, participants, redaction_profile, parser, kind)
             existing = self.load_messages(pid)
+            if kind == KIND_GROUP:
+                saved = list(meta.get("participants", []))
+                meta["participants"] = saved + [p for p in participants if p not in saved]
         else:
             meta = {
                 "schema_version": SCHEMA_VERSION,
@@ -304,6 +322,8 @@ class Vault:
                 "created": _now(),
                 "imports": [],
             }
+            if kind == KIND_GROUP:
+                meta["kind"] = KIND_GROUP
 
         have = {m.key() for m in existing}
         new: List[Message] = []

@@ -389,22 +389,32 @@ class App:
         return sel[0] if sel else None
 
     def name(self) -> str:
+        """The saved chat's name: the other person, or the group."""
         if self.person is None:
             return ""
         return self.person.meta.get("display_name") or self.person.pid
 
+    def them_name(self) -> str:
+        """The one simulated: the other person, or the chosen member of a group."""
+        if self.person is not None and self.person.is_group and self.person.member:
+            return self.person.member
+        return self.name()
+
     def label(self, role: str, generated: bool) -> str:
         if role == "them":
-            return self.name() + (" (simulated)" if generated else "")
+            return self.them_name() + (" (simulated)" if generated else "")
         return "Me (suggestion)" if generated else "Me"
 
     def mode_hint(self) -> str:
         if self.conv is None:
             return ""
+        who = self.them_name()
+        where = f" in the group {self.name()} (choose another member in the box at the top)" \
+            if self.person is not None and self.person.is_group else ""
         if self.conv.mode == "them":
-            return (f"Simulating {self.name()}: you type as yourself, and the program answers the way {self.name()} would. "
+            return (f"Simulating {who}{where}: you type as yourself, and the program answers the way {who} would. "
                     "Nothing is sent to anyone.")
-        return (f"Suggesting your reply: type or paste what {self.name()} wrote, and the program suggests your answer. "
+        return (f"Suggesting your reply{where}: type or paste what {who} wrote, and the program suggests your answer. "
                 "Nothing is sent to anyone.")
 
     def new_group(self) -> int:
@@ -483,6 +493,12 @@ class App:
         head.grid(row=0, column=0, sticky="ew", pady=(0, px(8)))
         self.title = ttk.Label(head, text="Choose a person", style="Title.TLabel")
         self.title.pack(side="left")
+        self.member_frame = ttk.Frame(head)             # shown for group chats only
+        ttk.Label(self.member_frame, text="Member:").pack(side="left", padx=(px(12), px(4)))
+        self.member_var = tk.StringVar()
+        self.member_box = ttk.Combobox(self.member_frame, textvariable=self.member_var, state="readonly", width=16)
+        self.member_box.pack(side="left")
+        self.member_box.bind("<<ComboboxSelected>>", lambda e: self._member_changed())
         self.mode_var = tk.StringVar(value="them")
         self.r_them = ttk.Radiobutton(head, text="Simulate them", value="them", variable=self.mode_var,
                                       command=self._mode_changed, style="Toolbutton")
@@ -568,6 +584,7 @@ class App:
         pid = self.selected_pid()
         for w in (self.b_send, self.b_regen, self.b_new, self.r_them, self.r_me):
             state(w, conv and idle)
+        self.member_box.configure(state="readonly" if conv and idle else "disabled")
         state(self.b_copy, self.last_group is not None)
         state(self.b_import, ready and idle)
         state(self.b_index, ready and idle and pid is not None)
@@ -647,7 +664,7 @@ class App:
         keep = select or self.selected_pid()
         self.people.delete(*self.people.get_children())
         for p in self.persons:
-            self.people.insert("", "end", iid=p["id"], text=p["name"],
+            self.people.insert("", "end", iid=p["id"], text=p["name"] + (" (group)" if p.get("group") else ""),
                                values=(f"{p['messages']:,}", SEARCH_TEXT.get(p["index"], "")))
         if keep and self.people.exists(keep):
             self.people.selection_set(keep)
@@ -677,7 +694,8 @@ class App:
         if pid and (self.person is None or self.person.pid != pid):
             self.open_person(pid)
 
-    def open_person(self, pid: str) -> None:
+    def open_person(self, pid: str, member: Optional[str] = None) -> None:
+        """Open a new conversation; in a group chat with `member` (default: the member who wrote most)."""
         if self.core is None:
             return
         self.conv_id += 1
@@ -688,15 +706,33 @@ class App:
         self.chat.add_note("Preparing the conversation…")
         mode = self.mode_var.get()
         core = self.core
-        self.run_bg(lambda: core.open_conversation(pid, mode), done=lambda r: self._conv_ready(cid, r),
+        self.run_bg(lambda: core.open_conversation(pid, mode, member), done=lambda r: self._conv_ready(cid, r),
                     fail=lambda e: self._conv_failed(cid, e))
         self.update_controls()
+
+    def _show_members(self) -> None:
+        """The member box: shown with the group's members for a group chat, hidden otherwise."""
+        person = self.person
+        if person is not None and person.is_group:
+            self.member_box.configure(values=person.members)
+            self.member_var.set(person.member or "")
+            if not self.member_frame.winfo_ismapped():
+                self.member_frame.pack(side="left", after=self.title)
+        else:
+            self.member_frame.pack_forget()
+
+    def _member_changed(self) -> None:
+        member = self.member_var.get()
+        if self.person is None or self.busy or not member or member == self.person.member:
+            return
+        self.open_person(self.person.pid, member)
 
     def _conv_ready(self, cid: int, result: Any) -> None:
         if cid != self.conv_id:
             return
         self.conv, self.notes, self.person = result
         self.title.configure(text=self.name())
+        self._show_members()
         self.chat.clear()
         self.chat.add_note(self.mode_hint())
         self._search_note()
@@ -712,6 +748,7 @@ class App:
         if cid != self.conv_id:
             return
         self.title.configure(text="Choose a person")
+        self.member_frame.pack_forget()
         self.chat.clear()
         self.chat.add_note(str(exc) if isinstance(exc, SAFE_ERRORS) else f"Could not open the conversation: {exc}", error=True)
         self.update_controls()
@@ -740,6 +777,7 @@ class App:
             self.conv_id += 1
             self.conv, self.person, self.last_group = None, None, None
             self.title.configure(text="Choose a person")
+            self.member_frame.pack_forget()
             self.chat.clear()
         self.refresh_persons()
         self.set_activity(f"Removed {name}")
@@ -1134,6 +1172,7 @@ class ImportDialog(tk.Toplevel):
         self.used_names: Optional[List[str]] = None       # full names typed by the owner (names cut at a space)
         self.names: List[str] = []
         self.done = False
+        self.group_var = tk.BooleanVar(value=False)       # a group chat (D37): set when the file looks like one
         self.me_var = tk.StringVar()
         self.pid_var = tk.StringVar()
         self.mask_var = tk.BooleanVar(value=True)
@@ -1173,6 +1212,11 @@ class ImportDialog(tk.Toplevel):
         ttk.Entry(idrow, textvariable=self.pid_var, width=26).pack(side="left", padx=px(6))
         ttk.Label(idrow, text="(a short name for the folder; the same id adds to a saved person)",
                   style="Small.TLabel").pack(side="left")
+        self.group_check = ttk.Checkbutton(body, text="A group chat (more than two people): in the chat you choose "
+                                                      "the member to simulate", variable=self.group_var,
+                                           command=self._me_changed)
+        self.group_check.grid(row=6, column=0, columnspan=2, sticky="w")
+        self.group_check.grid_remove()
         ttk.Checkbutton(body, text="Mask links, e-mail addresses and long numbers before saving (recommended)",
                         variable=self.mask_var).grid(row=9, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
         self.index_check = ttk.Checkbutton(body, text="Build the example index after the import (recommended)",
@@ -1235,19 +1279,22 @@ class ImportDialog(tk.Toplevel):
         if s.uncertain_names:
             for var, n in zip(self.name_vars, self.names + ["", ""]):
                 var.set(n)
+            self.group_check.grid_remove()
             self.names_frame.grid(row=6, column=0, columnspan=2, sticky="w", pady=(self.app.px(6), 0))
             return
         self.names_frame.grid_forget()
-        if len(self.names) != 2:
-            self.result.configure(text=f"Found {len(self.names)} people. Only chats between two people can be imported "
-                                       "for now (group chats come later).", style="Error.TLabel")
+        if len(self.names) < 2:
+            self.result.configure(text=f"Found {len(self.names)} people who wrote. A chat needs at least two.",
+                                  style="Error.TLabel")
             return
+        self.group_var.set(s.looks_like_group)
+        self.group_check.grid()
         if self.me_var.get() not in self.names:
             known = {p.get("me_name") for p in self.app.core.vault.list_persons()}
             self.me_var.set(next((n for n in self.names if n in known), s.suggested_me or ""))
-        for n in self.names:
-            ttk.Radiobutton(self.me_frame, text=n, value=n, variable=self.me_var,
-                            command=self._me_changed).pack(side="left", padx=(0, self.app.px(14)))
+        for i, n in enumerate(self.names):                       # a group may have many members: rows of four
+            ttk.Radiobutton(self.me_frame, text=n, value=n, variable=self.me_var, command=self._me_changed).grid(
+                row=i // 4, column=i % 4, sticky="w", padx=(0, self.app.px(14)))
         self._me_changed()
 
     def _me_changed(self) -> None:
@@ -1255,10 +1302,26 @@ class ImportDialog(tk.Toplevel):
         if me not in self.names:
             self.b_import.state(["disabled"])
             return
-        other = next(n for n in self.names if n != me)
+        if self.group_var.get():
+            title = (getattr(self.sniffed, "partner", None) or "").strip()      # the group's name in the header
+            try:
+                auto = slugify(title) if title else ""
+            except StoreError:
+                auto = ""
+        elif len(self.names) == 2:
+            auto = slugify(next(n for n in self.names if n != me))
+        else:
+            auto = ""
         if self.pid_var.get() in ("", self._auto_pid):
-            self._auto_pid = slugify(other)
-            self.pid_var.set(self._auto_pid)
+            self._auto_pid = auto
+            self.pid_var.set(auto)
+        if len(self.names) > 2 and not self.group_var.get():
+            self.result.configure(text=f"Found {len(self.names)} people: tick “A group chat”, or, if this is a chat "
+                                       "between two people, a name was read wrongly.", style="Error.TLabel")
+            self.b_import.state(["disabled"])
+            return
+        if self.result.cget("style") == "Error.TLabel" and not self.done:
+            self.result.configure(text="", style="TLabel")
         self.b_import.state(["!disabled"])
 
     def do_import(self) -> None:
@@ -1267,12 +1330,16 @@ class ImportDialog(tk.Toplevel):
         names = self.used_names
         me, pid = self.me_var.get(), self.pid_var.get().strip() or None
         redact = "standard" if self.mask_var.get() else "off"
-        merge, path, core = self.merge_var.get(), self.path, self.app.core
+        merge, path, core, group = self.merge_var.get(), self.path, self.app.core, self.group_var.get()
+        if group and not pid and not (getattr(self.sniffed, "partner", None) or "").strip():
+            self.result.configure(text="Type an id for the group in “Person id” (letters, digits, - or _), "
+                                       "for example family.", style="Error.TLabel")
+            return
         self.b_import.state(["disabled"])
         self.result.configure(text="Checking and saving…", style="TLabel")
 
         def work() -> tuple:
-            plan = core.prepare_import(path, me, person=pid, names=names, redact=redact)
+            plan = core.prepare_import(path, me, person=pid, names=names, redact=redact, group=group)
             if plan.another_chat and not merge:
                 return ("another", plan, None)
             return ("saved", plan, core.save_import(plan))

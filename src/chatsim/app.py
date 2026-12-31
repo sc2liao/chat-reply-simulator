@@ -20,7 +20,7 @@ from .importing import ImportPlan, Sniff, prepare_import, save_import, sniff_fil
 from .index import EmbeddingIndex
 from .index import FILE_NAME as INDEX_FILE
 from .llm import OllamaError, same_model
-from .prompts import ROLES, labels
+from .prompts import labels
 from .runtime import QUERY_TURNS, Runtime, SetupError, index_for, make_simulator, resolve
 from .settings import LOCAL_HOSTS, SPEC, SettingsError, load_overrides, parse_value, set_value
 from .setup_pc import BLOCKED_HINT, System, find_ollama, ollama_start_command
@@ -84,10 +84,13 @@ class Core:
         out = []
         for meta in self.vault.list_persons():
             pid = meta.get("id", "")
+            group = meta.get("kind") == "group"
+            me = meta.get("me_name")
             out.append({"id": pid, "name": meta.get("display_name") or pid,
                         "messages": (meta.get("counts") or {}).get("total", 0),
                         "first": str(meta.get("first_ts") or "")[:10], "last": str(meta.get("last_ts") or "")[:10],
-                        "index": self.index_state(pid)})
+                        "index": self.index_state(pid), "group": group,
+                        "members": [n for n in meta.get("participants", []) if n != me] if group else []})
         return out
 
     def remove_person(self, pid: str) -> None:
@@ -177,9 +180,13 @@ class Core:
         raise SetupError(f"Ollama was started but does not answer yet. Wait a little and try again. {BLOCKED_HINT}")
 
     # ------------------------------------------------------------ conversations
-    def open_conversation(self, pid: str, mode: str = "them") -> Tuple[Conversation, List[str], Person]:
-        """A new conversation with a saved person; `notes` says which example search each role uses."""
+    def open_conversation(self, pid: str, mode: str = "them",
+                          member: Optional[str] = None) -> Tuple[Conversation, List[str], Person]:
+        """A new conversation with a saved person; `notes` says which example search each role uses.
+        In a group chat `member` (a name or a number) is the one simulated; default: the one who wrote most."""
         person = load_person(self.vault, pid)
+        if person.is_group:
+            person = person.choose(member if member else person.most_active_member())
         notes: List[str] = []
         sim = make_simulator(self.vault, person, self.rt, self.retrieval, notes=notes)
         sim.picker(mode)                        # build it now (embedding vectors load here), not at the first message
@@ -195,15 +202,17 @@ class Core:
         return new, notes
 
     def labels(self, person: Person) -> Dict[str, str]:
-        return labels(person.language())
+        """Speaker labels by key ("me", "them", and the members' names under "m<N>" in a group)."""
+        return person.speaker_labels(labels(person.language()))
 
     # ------------------------------------------------------------ import and index
     def sniff(self, path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
         return sniff_file(Path(path), names=names)
 
     def prepare_import(self, path: Path, me: str, person: Optional[str] = None,
-                       names: Optional[Sequence[str]] = None, redact: str = "standard") -> ImportPlan:
-        return prepare_import(self.vault, Path(path), me, person=person, names=names, redact=redact)
+                       names: Optional[Sequence[str]] = None, redact: str = "standard",
+                       group: bool = False) -> ImportPlan:
+        return prepare_import(self.vault, Path(path), me, person=person, names=names, redact=redact, group=group)
 
     def save_import(self, plan: ImportPlan) -> Dict[str, Any]:
         return save_import(self.vault, plan)
@@ -213,13 +222,14 @@ class Core:
 
     def build_index(self, pid: str, on_progress: Optional[Callable[[int, int], None]] = None,
                     rebuild: bool = False) -> Dict[str, Any]:
-        """Build or update the person's example index (both roles). Raises MissingModelError without the model."""
+        """Build or update the person's example index (both roles; in a group chat every member and you).
+        Raises MissingModelError without the model."""
         rt = self.rt
         if not rt.client.has_model(rt.embedding_model):
             raise MissingModelError(rt.embedding_model, "example search model")
         person = load_person(self.vault, pid)
         index = index_for(self.vault, person)
-        res = index.build(person, rt.client, rt.embedding_model, list(ROLES), labels(person.language()),
+        res = index.build(person, rt.client, rt.embedding_model, ["members", "me"], labels(person.language()),
                           query_turns=QUERY_TURNS, rebuild=rebuild or self.index_state(pid) == "rebuild",
                           progress=on_progress, keep_alive=rt.keep_alive, options=rt.ollama_options())
         return dict(res, items=sum(index.info().get("items", {}).values()))

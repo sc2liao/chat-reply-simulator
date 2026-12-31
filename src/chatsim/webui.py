@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .dataset import load_person
+from .dataset import MemberError, load_person
 from .index import FILE_NAME as INDEX_FILE
 from .index import EmbeddingIndex
 from .llm import OllamaError
@@ -84,10 +84,12 @@ class WebUI:
         for meta in self.vault.list_persons():
             pid = meta.get("id", "")
             info = EmbeddingIndex(self.vault.person_dir(pid) / INDEX_FILE).info()
+            group = meta.get("kind") == "group"
             persons.append({"id": pid, "name": meta.get("display_name") or pid,
                             "messages": (meta.get("counts") or {}).get("total", 0),
                             "first": (meta.get("first_ts") or "")[:10], "last": (meta.get("last_ts") or "")[:10],
-                            "index": bool(info)})
+                            "index": bool(info), "group": group,
+                            "members": [n for n in meta.get("participants", []) if n != meta.get("me_name")] if group else []})
         try:
             ollama: Dict[str, Any] = {"ok": True, "version": self.rt.client.version()}
         except OllamaError as exc:
@@ -101,19 +103,23 @@ class WebUI:
             return 400, {"error": "mode must be 'them' or 'me'"}
         try:
             person = load_person(self.vault, str(body.get("person", "")))
+            if person.is_group:                 # the member to simulate (name or number); default: who wrote most
+                person = person.choose(str(body.get("member") or "") or person.most_active_member())
             notes: List[str] = []
             sim = make_simulator(self.vault, person, self.rt, self.retrieval, notes=notes)
             sim.picker(mode)                    # build it now, so the page can say which search is used
-        except (StoreError, SetupError) as exc:
+        except (StoreError, SetupError, MemberError) as exc:
             return 404 if isinstance(exc, StoreError) else 400, {"error": str(exc)}
         sid = secrets.token_urlsafe(12)
         with self.lock:
             while len(self.sessions) >= MAX_SESSIONS:
                 self.sessions.pop(next(iter(self.sessions)))
             self.sessions[sid] = _Session(person.pid, Conversation(sim, mode), notes)
-        return 200, {"session": sid, "person": person.pid, "name": person.meta.get("display_name") or person.pid,
+        title = person.meta.get("display_name") or person.pid
+        group = {"group": title, "member": person.member_number(person.member)} if person.is_group else {}
+        return 200, {"session": sid, "person": person.pid, "name": person.member if person.is_group else title,
                      "mode": mode, "notes": notes, "labels": labels(person.language()),
-                     "refresh": sim.refresh, "examples": sim.examples}
+                     "refresh": sim.refresh, "examples": sim.examples, **group}
 
     def session(self, body: Dict[str, Any]) -> Optional[_Session]:
         with self.lock:

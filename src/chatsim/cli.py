@@ -16,7 +16,8 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__
 from .clean import REDACT_MODES
-from .dataset import DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, bubble_text, iter_chats, load_person, person_split
+from .dataset import (DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, MemberError, Person, bubble_text, iter_chats,
+                      load_person, person_split)
 from .importers import IMPORTERS, ImporterError
 from .importing import events_text, fmt_counts, prepare_import, save_import, sniff_file
 from .llm import OllamaError
@@ -64,6 +65,9 @@ def cmd_sniff(args: argparse.Namespace) -> int:
     print("participants: " + ", ".join(f"{n} ({c} messages)" for n, c in s.participants.items()))
     if s.suggested_me:
         print(f"you are probably: {s.suggested_me} (the file's header names the other person); use --me \"{s.suggested_me}\"")
+    if s.looks_like_group:
+        print(f"group chat: {len(s.participants)} people wrote; import it with --group"
+              + (" (its id comes from the header unless you give --person ID)" if s.partner else " --person ID"))
     print(f"messages: {s.messages}  ({_fmt(s.kinds)})")
     print(f"system lines skipped: {events_text(s.system_events, s.events)}")
     for w in s.warnings:
@@ -75,8 +79,10 @@ def cmd_import(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
     names = [n for n in args.names.split(",")] if args.names else None
     p = prepare_import(vault, Path(args.file), args.me, person=args.person, names=names, redact=args.redact,
-                       fmt=args.format, on_warning=lambda w: print(f"warning: {w}", file=sys.stderr))
+                       fmt=args.format, on_warning=lambda w: print(f"warning: {w}", file=sys.stderr), group=args.group)
     print(f"format: {p.format}")
+    if p.is_group:
+        print(f"group chat: {p.members} members besides you in this file")
     print(
         f"messages parsed: {p.parsed}  (empty dropped {p.dropped_empty}, "
         f"system lines skipped {events_text(p.system_events, p.events)})"
@@ -98,7 +104,7 @@ def cmd_import(args: argparse.Namespace) -> int:
             f"{plan['would_add']} new, {plan['duplicates']} already saved)"
         )
     else:
-        print(f"person id: {pid} (new person)")
+        print(f"person id: {pid} (new {'group chat' if p.is_group else 'person'})")
     if p.another_chat and not args.merge:
         raise ImporterError(
             p.another_chat_text() + " Save it as another person with --person NEW_ID, "
@@ -112,7 +118,10 @@ def cmd_import(args: argparse.Namespace) -> int:
         print("note: this exact file was imported before")
     print(f"saved: {res['added']} new, {res['duplicates']} already saved; {res['total']} messages in total")
     print(f"vault: {vault.root}")
-    if res["added"]:
+    if res["added"] and p.is_group:
+        print(f"next: chatsim members {pid} (names and numbers), chatsim index {pid} (better example search; again "
+              f"after each import), then chatsim gui or chatsim chat {pid} --as NAME")
+    elif res["added"]:
         print(f"next: chatsim index {pid} (better example search; again after each import), "
               f"then chatsim gui, chatsim chat {pid} or chatsim ui")
     return 0
@@ -129,16 +138,50 @@ def cmd_persons(args: argparse.Namespace) -> int:
         c = p.get("counts", {})
         first = str(p.get("first_ts") or "-")[:10]
         last = str(p.get("last_ts") or "-")[:10]
-        print(f"  {p['id']}  messages {c.get('total', 0)}  {first} .. {last}  [{p.get('source_format', '?')}]")
+        group = f", group of {len(p.get('participants', [])) - 1} + you" if p.get("kind") == "group" else ""
+        print(f"  {p['id']}  messages {c.get('total', 0)}  {first} .. {last}  [{p.get('source_format', '?')}{group}]")
     return 0
+
+
+def cmd_members(args: argparse.Namespace) -> int:
+    """Member numbers and names of a saved chat: for the owner, who chooses with --as (names, never message text)."""
+    person = load_person(Vault(args.vault), args.person)
+    counts: Dict[str, int] = {}
+    for m in person.messages:
+        counts[m.sender] = counts.get(m.sender, 0) + 1
+    if person.is_group:
+        print(f"{person.pid} is a group chat with {len(person.members)} members besides you; "
+              "choose one with --as NAME or --as NUMBER:")
+    else:
+        print(f"{person.pid} is a chat between two people:")
+    for i, name in enumerate(person.members, 1):
+        print(f"  {i:>3}  {name}  ({counts.get(name, 0)} messages)")
+    return 0
+
+
+def _person(vault: Vault, args: argparse.Namespace, role: Optional[str] = "them") -> Person:
+    """The saved chat named on the command line, with the member from --as. In a group chat, role "them"
+    (or role None: a conversation, which always has someone on the other side) needs that member."""
+    person = load_person(vault, args.person, getattr(args, "member", None))
+    if person.is_group and person.member is None and role != "me":
+        raise MemberError(person.member_help("Choose the member to simulate"))
+    return person
+
+
+def _role_tag(person: Person, role: str) -> str:
+    """Role in file names: "them", "me", and "them-member3" for member 3 of a group."""
+    return f"{role}-member{person.member_number(person.member)}" if person.is_group and role == "them" else role
+
+
+def _items_text(items: Dict[str, int]) -> str:
+    """Index items per role, with group members as member1, member2, ... (no names)."""
+    return ", ".join(f"{'member' + k[1:] if k[:1] == 'm' and k[1:].isdigit() else k} {n}" for k, n in sorted(items.items()))
 
 
 def cmd_stats(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
-    meta = vault.load_meta(args.person)
-    me = meta["me_name"]
-    other = next(p for p in meta["participants"] if p != me)
-    stats = compute_stats(vault.load_messages(args.person), me, other)
+    person = load_person(vault, args.person)
+    stats = compute_stats(person.messages, person.me, person.members if person.is_group else person.other)
     if args.json:
         print(json.dumps(stats, ensure_ascii=False, indent=2))
     else:
@@ -176,13 +219,13 @@ def _private_output(path: Path) -> Path:
 
 def cmd_export_finetune(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
-    person = load_person(vault, args.person)
+    person = _person(vault, args, args.role)
     train, test, cutoff = person_split(person, args.role, args.context_turns, args.test_fraction)
     chosen = {"train": train, "test": test, "all": train + test}[args.split]
     language = person.language()
-    chats = list(iter_chats(chosen, person.name_of(args.role), args.role, language))
+    chats = list(iter_chats(chosen, person.name_of(args.role), args.role, language, person))
     data = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in chats)
-    name = f"{args.role}-{args.split}"
+    name = f"{_role_tag(person, args.role)}-{args.split}"
     if args.out:
         out = _private_output(Path(args.out))
         write_text_file(out, data)
@@ -192,6 +235,8 @@ def cmd_export_finetune(args: argparse.Namespace) -> int:
         "format": "chat-messages-v1",
         "person": person.pid,
         "role": args.role,
+        **({"group": True, "member": person.member_number(person.member) if args.role == "them" else None}
+           if person.is_group else {}),
         "split": args.split,
         "context_turns": args.context_turns,
         "test_fraction": args.test_fraction,
@@ -257,7 +302,7 @@ _METRIC_LABELS = (
 
 def cmd_eval_style(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
-    person = load_person(vault, args.person)
+    person = _person(vault, args, args.role)
     train, test, cutoff = person_split(person, args.role, args.context_turns, args.test_fraction)
     if not test:
         raise CliError("Not enough replies for a test set. Import more of the chat or raise --test-fraction.")
@@ -341,7 +386,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
               "longer for the first reply while the model loads.")
     for p in vault.list_persons():
         info = index_for(vault, load_person(vault, p["id"])).info()
-        status = (f"index {info['model']}, " + ", ".join(f"{r} {n}" for r, n in sorted(info["items"].items()))) \
+        status = (f"index {info['model']}, " + _items_text(info["items"])) \
             if info else "no embedding index (chatsim index PERSON)"
         print(f"person {p['id']}: {p.get('counts', {}).get('total', 0)} messages, {status}")
     return 1 if problems else 0
@@ -456,13 +501,14 @@ def _simulator(vault: Vault, person, rt, retrieval: str, before: Optional[str] =
 
 def cmd_chat(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
-    person = load_person(vault, args.person)
+    person = _person(vault, args, None)
     rt = resolve(vault, model=args.model, examples=args.examples)
     notes: List[str] = []
     sim = _simulator(vault, person, rt, args.retrieval, notes=notes)
     sim.picker(args.mode)                      # build it now, so its note is shown before the first message
     when = "for every message" if sim.refresh == "turn" else "once per conversation (/clear picks new ones)"
-    print(f"simulating {person.pid} with {rt.chat_model}; {rt.examples} example replies, chosen {when}")
+    who = f"{person.member} (member {person.member_number(person.member)} of {person.pid})" if person.is_group else person.pid
+    print(f"simulating {who} with {rt.chat_model}; {rt.examples} example replies, chosen {when}")
     for n in notes:
         print(f"  {n}")
     return run_chat(sim, args.mode, show_timing=args.timing)
@@ -470,12 +516,15 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
 def cmd_index(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
-    person = load_person(vault, args.person)
+    every = str(args.member or "").strip().lower() == "all"
+    person = load_person(vault, args.person, None if every else args.member)
     rt = resolve(vault)
     if not rt.client.has_model(rt.embedding_model):
         raise OllamaError(f"The embedding model '{rt.embedding_model}' is not on this PC. "
                           f"Download it once with:  ollama pull {rt.embedding_model}")
     roles = list(ROLES) if args.role == "both" else [args.role]
+    if person.is_group and person.member is None:          # no --as (or --as all): every member's replies
+        roles = ["members" if r == "them" else r for r in roles]
     index = index_for(vault, person)
 
     def progress(done: int, total: int) -> None:
@@ -487,8 +536,7 @@ def cmd_index(args: argparse.Namespace) -> int:
     info = index.info()
     print(("rebuilt" if res["rebuilt"] or args.rebuild else "updated")
           + f" index for {person.pid} with {rt.embedding_model}: {res['added']} added, {res['kept']} kept, "
-          f"{res['removed']} removed; items " + ", ".join(f"{r} {n}" for r, n in sorted(info["items"].items()))
-          + f"; vector size {info['dim']}")
+          f"{res['removed']} removed; items " + _items_text(info["items"]) + f"; vector size {info['dim']}")
     return 0
 
 
@@ -500,13 +548,14 @@ def _even_sample(items: List, n: int) -> List:
     return [items[int(i * step)] for i in range(n)]
 
 
-def _context_transcript(person, ex) -> List[LiveTurn]:
-    return [LiveTurn(person.role_of(t.sender), [bubble_text(b) for b in t.bubbles]) for t in ex.context]
+def _context_transcript(person: Person, ex) -> List[LiveTurn]:
+    """A held-out conversation as a live transcript ("me", "them", and other group members as "m<N>")."""
+    return [LiveTurn(person.live_role(t.sender), [bubble_text(b) for b in t.bubbles]) for t in ex.context]
 
 
 def cmd_eval_generate(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
-    person = load_person(vault, args.person)
+    person = _person(vault, args, args.role)
     rt = resolve(vault, model=args.model, examples=args.examples)
     train, test, cutoff = person_split(person, args.role, args.context_turns, args.test_fraction)
     if not test:
@@ -526,20 +575,22 @@ def cmd_eval_generate(args: argparse.Namespace) -> int:
         print(f"  generated {i}/{len(chosen)} ({result.total_seconds:.1f} s)", flush=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
-    out = vault.write_person_file(person.pid, ["evals", f"candidates-{args.role}-{stamp}.jsonl"], data)
+    out = vault.write_person_file(person.pid, ["evals", f"candidates-{_role_tag(person, args.role)}-{stamp}.jsonl"], data)
     meta = {"person": person.pid, "role": args.role, "model": rt.chat_model, "retrieval": args.retrieval,
+            **({"member": person.member_number(person.member)} if person.is_group and args.role == "them" else {}),
             "examples": rt.examples, "test_period_from": cutoff, "generated": len(rows),
             "seconds_total": round(seconds, 1), "created": _now(), "chatsim": __version__}
     write_text_file(out.with_name(out.name[:-len(".jsonl")] + ".meta.json"), json.dumps(meta, indent=2) + "\n")
     print(f"wrote {len(rows)} candidate replies to {out} (average {seconds / max(len(rows), 1):.1f} s per reply)")
-    print(f"next: chatsim eval-style {person.pid} --role {args.role} --candidates \"{out}\"")
+    member = f" --as {person.member_number(person.member)}" if person.is_group and args.role == "them" else ""
+    print(f"next: chatsim eval-style {person.pid} --role {args.role}{member} --candidates \"{out}\"")
     return 0
 
 
 def cmd_blind_test(args: argparse.Namespace) -> int:
     """Shows chat text on purpose: the owner judges real against generated replies (never run by agents on real data)."""
     vault = Vault(args.vault)
-    person = load_person(vault, args.person)
+    person = _person(vault, args, args.role)
     rt = resolve(vault, model=args.model, examples=args.examples)
     train, test, cutoff = person_split(person, args.role, DEFAULT_CONTEXT_TURNS, args.test_fraction)
     if not test:
@@ -547,9 +598,9 @@ def cmd_blind_test(args: argparse.Namespace) -> int:
     rng = random.Random(args.seed)
     rounds = rng.sample(test, min(args.rounds, len(test)))
     sim = _simulator(vault, person, rt, args.retrieval, before=cutoff, refresh="turn")
-    lab = labels(person.language())
+    lab = person.speaker_labels(labels(person.language()))
     print(f"blind test: {len(rounds)} rounds. Each round shows a conversation and two replies of "
-          f"'{lab[args.role]}': one real, one generated by {rt.chat_model}.")
+          f"'{lab[person.role_key(args.role)]}': one real, one generated by {rt.chat_model}.")
     correct = answered = 0
     for n, ex in enumerate(rounds, 1):
         try:
@@ -561,7 +612,7 @@ def cmd_blind_test(args: argparse.Namespace) -> int:
         print(f"\n--- round {n}/{len(rounds)}")
         for t in ex.context:
             for b in t.bubbles:
-                print(f"  {lab[person.role_of(t.sender)]}: {bubble_text(b)}")
+                print(f"  {lab[person.key_of(t.sender)]}: {bubble_text(b)}")
         real_first = rng.random() < 0.5
         for name, bubbles in zip("AB", (real, generated) if real_first else (generated, real)):
             print(f"{name}:")
@@ -589,6 +640,8 @@ def cmd_blind_test(args: argparse.Namespace) -> int:
     old = path.read_text(encoding="utf-8") if path.is_file() else ""
     record = {"at": _now(), "role": args.role, "model": rt.chat_model, "retrieval": args.retrieval,
               "examples": rt.examples, "rounds": answered, "correct": correct}
+    if person.is_group and args.role == "them":
+        record["member"] = person.member_number(person.member)
     write_text_file(path, old + json.dumps(record) + "\n")
     print(f"score saved in {path}")
     return 0
@@ -621,10 +674,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="parse and report only; save nothing")
     p.add_argument("--merge", action="store_true",
                    help="add to the saved person even if the file looks like a different chat")
+    p.add_argument("--group", action="store_true",
+                   help="save a group chat (more than two people); its id comes from --person or the file's header")
     p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("persons", parents=[common], help="list saved people")
     p.set_defaults(func=cmd_persons)
+
+    p = sub.add_parser("members", parents=[common],
+                       help="list the member numbers and names of a saved chat (for --as in group chats)")
+    p.add_argument("person")
+    p.set_defaults(func=cmd_members)
 
     p = sub.add_parser("stats", parents=[common], help="show numbers about a saved person's chat")
     p.add_argument("person")
@@ -639,22 +699,27 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("where", parents=[common], help="print the vault folder")
     p.set_defaults(func=cmd_where)
 
+    member = argparse.ArgumentParser(add_help=False)
+    member.add_argument("--as", dest="member", metavar="MEMBER",
+                        help="group chats: the member to simulate, by name or number (chatsim members PERSON)")
+
     split = argparse.ArgumentParser(add_help=False)
     split.add_argument("--context-turns", type=int, default=DEFAULT_CONTEXT_TURNS,
                        help=f"turns before the reply used as context (default {DEFAULT_CONTEXT_TURNS})")
     split.add_argument("--test-fraction", type=float, default=DEFAULT_TEST_FRACTION,
                        help=f"newest share of the replies kept for testing (default {DEFAULT_TEST_FRACTION})")
 
-    p = sub.add_parser("export-finetune", parents=[common, split],
+    p = sub.add_parser("export-finetune", parents=[common, split, member],
                        help="write a chat-format JSONL dataset for fine-tuning (into the vault)")
     p.add_argument("person")
     p.add_argument("--role", choices=ROLES, default="them",
                    help="who replies: them = simulate the person (default), me = suggest your reply")
     p.add_argument("--split", choices=["train", "test", "all"], default="train", help="which part (default train)")
-    p.add_argument("--out", help="output file (default: <vault>/persons/<id>/datasets/<role>-<split>.jsonl)")
+    p.add_argument("--out", help="output file (default: <vault>/persons/<id>/datasets/<role>-<split>.jsonl; "
+                                 "a group member's: them-member<N>-<split>.jsonl)")
     p.set_defaults(func=cmd_export_finetune)
 
-    p = sub.add_parser("eval-style", parents=[common, split],
+    p = sub.add_parser("eval-style", parents=[common, split, member],
                        help="compare the style of candidate replies with the person's real held-out replies")
     p.add_argument("person")
     p.add_argument("--candidates", required=True, help='JSONL file: {"reply": "..."} per line, or chat records')
@@ -709,7 +774,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="how examples are found: auto (embedding index if usable, else word overlap), "
                             "embedding, lexical, none")
 
-    p = sub.add_parser("chat", parents=[common, model], help="chat with a simulation of a saved person")
+    p = sub.add_parser("chat", parents=[common, model, member], help="chat with a simulation of a saved person")
     p.add_argument("person")
     p.add_argument("--mode", choices=ROLES, default="them",
                    help="them = the program answers as the person (default); me = it suggests your reply")
@@ -728,17 +793,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("index", parents=[common], help="build or update the embedding index of a saved person")
     p.add_argument("person")
     p.add_argument("--role", choices=list(ROLES) + ["both"], default="both", help="whose replies to index (default both)")
+    p.add_argument("--as", dest="member", metavar="MEMBER",
+                   help="group chats: only this member's replies (name or number); default all members")
     p.add_argument("--rebuild", action="store_true", help="start over")
     p.set_defaults(func=cmd_index)
 
-    p = sub.add_parser("eval-generate", parents=[common, model, split],
+    p = sub.add_parser("eval-generate", parents=[common, model, split, member],
                        help="generate replies for held-out conversations (input for eval-style)")
     p.add_argument("person")
     p.add_argument("--role", choices=ROLES, default="them", help="whose replies to generate (default them)")
     p.add_argument("--limit", type=int, default=50, help="how many test conversations (default 50)")
     p.set_defaults(func=cmd_eval_generate)
 
-    p = sub.add_parser("blind-test", parents=[common, model],
+    p = sub.add_parser("blind-test", parents=[common, model, member],
                        help="guess which reply is real: shows chat text, for the owner only")
     p.add_argument("person")
     p.add_argument("--role", choices=ROLES, default="them", help="whose replies to test (default them)")

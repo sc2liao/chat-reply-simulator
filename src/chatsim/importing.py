@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from .clean import assign_seq, redact_messages, redaction_profile
 from .importers import IMPORTERS, ImporterError, detect, parser_id
 from .models import KIND_EMPTY, Message
-from .store import Vault, slugify
+from .store import KIND_GROUP, KIND_PERSON, StoreError, Vault, slugify
 
 # An import into a saved person stops when the file has at least this many messages inside the
 # saved period and fewer than half of them are saved already: an export of the same chat repeats
@@ -66,7 +66,7 @@ class Sniff:
     events: Dict[str, int] = field(default_factory=dict)
     warnings: List[str] = field(default_factory=list)
     uncertain_names: List[str] = field(default_factory=list)
-    partner: Optional[str] = None       # the other person as the file's header names it (LINE phone)
+    partner: Optional[str] = None       # the chat's name in the file's header (LINE phone): the other person or the group
 
     @property
     def suggested_me(self) -> Optional[str]:
@@ -74,6 +74,12 @@ class Sniff:
         if self.partner and len(self.participants) == 2 and self.partner in self.participants:
             return next(n for n in self.participants if n != self.partner)
         return None
+
+    @property
+    def looks_like_group(self) -> bool:
+        """More than two people wrote. (A group in which only two people wrote looks like a chat of two: the
+        owner says --group. A header name that is not a sender is no proof: it may be a nickname.)"""
+        return len(self.participants) > 2
 
 
 def sniff_file(path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
@@ -108,7 +114,7 @@ class ImportPlan:
     profile: str
     participants: List[str]
     me: str
-    other: str
+    other: str                     # the other person; "" in a group chat
     pid: str
     parsed: int
     dropped_empty: int
@@ -118,10 +124,21 @@ class ImportPlan:
     messages: List[Message]
     plan: Dict[str, Any]           # Vault.plan_import: exists, saved_total, would_add, duplicates, ...
     warnings: List[str]
+    kind: str = KIND_PERSON        # KIND_GROUP for a group chat (D37)
+    display_name: str = ""         # the other person's name, or the group's name (header) or id
 
     @property
     def kinds(self) -> Dict[str, int]:
         return _kinds(self.messages)
+
+    @property
+    def is_group(self) -> bool:
+        return self.kind == KIND_GROUP
+
+    @property
+    def members(self) -> int:
+        """People besides you in this file."""
+        return len(self.participants) - 1
 
     @property
     def another_chat(self) -> bool:
@@ -145,8 +162,10 @@ def prepare_import(
     redact: str = "standard",
     fmt: str = "auto",
     on_warning: Optional[Callable[[str], None]] = None,
+    group: bool = False,
 ) -> ImportPlan:
-    """Parse, check, redact and compare with the vault; raises ImporterError when the import must stop."""
+    """Parse, check, redact and compare with the vault; raises ImporterError when the import must stop.
+    `group`: save the file as a group chat (D37); its id comes from `person`, else from the file's header."""
     text, raw = read_export(Path(path))
     importer = detect(text) if fmt == "auto" else IMPORTERS[fmt]
     result = importer.parse(text, names=[n for n in names] if names else None)
@@ -159,29 +178,52 @@ def prepare_import(
             'of the name at the start of every message. Pass both names with --names "Name One,Name Two" '
             "(full names, exactly as LINE shows them)."
         )
-    if len(result.participants) != 2:
+    count, listed = len(result.participants), ", ".join(result.participants) or "none"
+    if group and count < 2:
+        raise ImporterError(f"Found {count} participant(s) ({listed}). A group chat needs at least two people who wrote.")
+    if not group and count > 2:
         raise ImporterError(
-            f"Found {len(result.participants)} participants ({', '.join(result.participants) or 'none'}). "
-            "Only one-to-one chats (exactly 2 people) are supported for now; "
-            "group chats are planned (docs/ROADMAP.md, P8)."
+            f"Found {count} participants ({listed}). If this is a group chat, add --group to save it as one "
+            "(and name it with --person ID). If it is a chat between two people, a name was read wrongly: "
+            'pass both names with --names "Name One,Name Two".'
         )
+    if not group and count < 2:
+        raise ImporterError(f"Found {count} participant(s) ({listed}). A chat needs two people who wrote.")
     me = me.strip()
     if me not in result.participants:
-        raise ImporterError(f"--me '{me}' is not one of the participants: {', '.join(result.participants)}")
-    other = next(p for p in result.participants if p != me)
+        raise ImporterError(f"--me '{me}' is not one of the participants: {listed}")
+    if group:
+        other = ""
+        title = (result.partner or "").strip()                 # the group's name in the header (LINE phone)
+        if person:
+            pid = slugify(person)
+        elif title:
+            try:
+                pid = slugify(title)
+            except StoreError:
+                raise ImporterError("Cannot make an id from the group's name; give one with --person ID.") from None
+        else:
+            raise ImporterError("Give the group chat an id with --person ID (letters, digits, '-' or '_'), "
+                                "for example --person family.")
+        display = title or pid
+    else:
+        other = next(p for p in result.participants if p != me)
+        pid = slugify(person) if person else slugify(other)
+        display = other
+    kind = KIND_GROUP if group else KIND_PERSON
     kept = [m for m in result.messages if m.kind != KIND_EMPTY]
     redacted, red = redact_messages(kept, redact)
     messages = assign_seq(redacted)
-    pid = slugify(person) if person else slugify(other)
     parser = parser_id(importer)
     profile = redaction_profile(redact)
     plan = vault.plan_import(pid, me_name=me, participants=result.participants, messages=messages,
-                             redaction_profile=profile, parser=parser)
+                             redaction_profile=profile, parser=parser, kind=kind)
     return ImportPlan(
         raw=raw, format=result.format, parser=parser, redact_mode=redact, profile=profile,
         participants=list(result.participants), me=me, other=other, pid=pid, parsed=len(result.messages),
         dropped_empty=len(result.messages) - len(kept), system_events=result.system_events,
         events=dict(result.events), redactions=red, messages=messages, plan=plan, warnings=list(result.warnings),
+        kind=kind, display_name=display,
     )
 
 
@@ -200,6 +242,7 @@ def save_import(vault: Vault, p: ImportPlan) -> Dict[str, Any]:
         "redactions": p.redactions,
     }
     return vault.add_import(
-        p.pid, display_name=p.other, me_name=p.me, participants=p.participants, source_format=p.format,
-        messages=p.messages, import_info=info, redaction_profile=p.profile, parser=p.parser,
+        p.pid, display_name=p.display_name or p.other, me_name=p.me, participants=p.participants,
+        source_format=p.format, messages=p.messages, import_info=info, redaction_profile=p.profile, parser=p.parser,
+        kind=p.kind,
     )

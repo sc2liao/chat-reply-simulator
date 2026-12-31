@@ -1,8 +1,9 @@
 # chatsim - chat-reply simulator
 
 Reads a chat export, saves the other person, and simulates how they would reply, with a local AI model (Ollama) on your own PC.
-**Status:** setup and uninstall scripts, importing, saving people, chat statistics, simulated chat (desktop window, web page and terminal),
-changing the model while it runs, example search, evaluation, per-PC settings and encrypted packs to move people to another PC work.
+**Status:** setup and uninstall scripts, importing (LINE PC and phone exports, chats of two and group chats), saving people, chat statistics,
+simulated chat (desktop window, web page and terminal), changing the model while it runs, example search, evaluation, per-PC settings and
+encrypted packs to move people to another PC work.
 Fine-tuning comes next (see `docs/ROADMAP.md`; the plan is in `docs/TRAINING.md`).
 Developers and other agents: start with `AGENTS.md`. Setting up another PC: `docs/NEW_PC.md`.
 
@@ -39,6 +40,12 @@ On Linux use `./setup.sh` and `python3 run_chatsim.py ...` instead of `chatsim.b
 Importing a newer or overlapping export of the same chat later adds only the new messages. A person comes from one kind of export: a phone export
 cannot be added to a person saved from a PC export (or the other way round); `import` explains what to do (decision D36).
 If a name contains a space, `sniff` warns and `import` stops: add `--names "Name One,Name Two"` with both full names.
+
+**Group chats.** A file in which more than two people wrote is a group chat. In the window, "A group chat" is ticked by itself; give the group an id
+(for example `family`) unless the phone export's header already names it. In a terminal: `chatsim.bat import FILE --me "YOUR NAME" --group --person family`.
+You then simulate one member at a time: choose the member in the box next to the title (the window), in the list under the group (web page), or with
+`--as NAME` or `--as NUMBER` (`chatsim.bat chat family --as 2`; `chatsim.bat members family` lists the numbers). The examples show the model who said
+what in the group. Statistics and files number the members (member1, member2, ...) instead of naming them.
 `import` says whether it creates a new person or adds to a saved one. If the file looks like a different chat with someone of the same name
 (it shares the saved period but almost none of the saved messages), it stops: use `--person NEW_ID` for another person, or `--merge` if it is the same chat.
 
