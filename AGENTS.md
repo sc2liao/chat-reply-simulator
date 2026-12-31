@@ -34,10 +34,10 @@ chats are in Traditional Chinese.
 | P2 | Datasets and evaluation (time split, fine-tune export, style metrics) | **DONE** (2026-12-31) | P1 |
 | P3 | Runtime: Ollama client, hardware tiers, `doctor`, chat REPL baseline | **DONE** (2026-12-31; manual run with qwen3:8b on the CPU recorded in the handoff log) | P1 |
 | P4 | Retrieval: per-person embedding index, few-shot prompts, blind test | **DONE** (2026-12-31). Both embedding models are installed and tested on invented data (D31); the final choice on the real chat is the owner's run of `eval-generate`/`eval-style`/`blind-test` | P2, P3 |
-| P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO, blocked by Q3 (which PC has an NVIDIA GPU; this PC has none). Resource principle decided (D30) | P2, P3, P4 |
+| P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO, blocked by Q3 (which PC has an NVIDIA GPU; this PC has none). Resource principle decided (D30). P5-1 drafted 2027-01-01: `docs/TRAINING.md` (D35), to be confirmed on the training PC | P2, P3, P4 |
 | P6 | Portability: encrypted person packs, per-PC settings | **DONE** (2026-12-31): P6-1 packs, P6-2 settings, P6-3 `docs/NEW_PC.md`, plus `chatsim setup` (D28); `chatsim uninstall` (D33, 2027-01-01) | P1 |
 | P7 | UI | **DONE**: local web page `chatsim ui` (D27, 2026-12-31); desktop window `chatsim gui` / `chatsim-gui.bat` with import, index, settings, packs and model management (D32, D34, 2027-01-01) | P3 |
-| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | TODO; the owner moved LINE mobile to a later phase (2026-12-31) | P1 |
+| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | TODO. P8-1 LINE phone: sample received, format in `docs/LINE_PHONE_FORMAT.md`, ready to build (2027-01-01); P8-3 to P8-5 detailed in the roadmap | P1 |
 
 To claim a task: change its status to `IN PROGRESS (<agent>, <date>)` here before you start; set `DONE (<date>)` when finished.
 P2 and P3 do not depend on each other and can run in parallel.
@@ -61,6 +61,8 @@ config/tiers.json       hardware -> model table (shared default, in git)
 docs/DESIGN.md          architecture and design decisions
 docs/ROADMAP.md         phases and tasks with acceptance criteria
 docs/LINE_PC_FORMAT.md  observed LINE PC export format
+docs/LINE_PHONE_FORMAT.md observed LINE phone export format (P8-1; the importer is not built yet)
+docs/TRAINING.md        (P5) fine-tuning: toolchain, pinned versions, recipe, serving with Ollama, checklist for the training PC
 src/chatsim/
   models.py             Message, Turn, Exchange
   importers/            one module per chat app + registry (base.py = contract)
@@ -185,7 +187,8 @@ Check the exact version's license when adding anything:
 | `cffi` 2.1.1 (needed by `cryptography`) | C bindings | P6, in use | MIT-0, a permissive OSI-approved license (wheel metadata, checked 2026-12-31) |
 | `pycparser` 3.12 (needed by `cffi`) | C parser | P6, in use | BSD-3-Clause (wheel metadata, checked 2026-12-31) |
 | `numpy` | faster vector search, only if needed (not needed so far) | P4 | BSD-3-Clause |
-| LLaMA-Factory / Unsloth / TRL + PEFT | fine-tuning, outside the core package | P5 | Apache-2.0 mostly (verify each) |
+| TRL + PEFT + transformers + accelerate + bitsandbytes, on PyTorch | fine-tuning (D35), only in `.venv-train` on the training PC; not installed | P5, chosen | Apache-2.0 (TRL, PEFT, transformers, accelerate), MIT (bitsandbytes), PyTorch a permissive mix; versions and wheel metadata (read 2027-01-01) in `docs/TRAINING.md` section 3. Pin `trl`, `bitsandbytes` and `datasets` at the first install. `tqdm` (needed by them) is MPL-2.0 AND MIT: Q11 |
+| Unsloth, LLaMA-Factory | fine-tuning alternatives | P5, not chosen (D35) | Unsloth needs `unsloth_zoo`, published under AGPL-3.0 (ask first, rule 4); LLaMA-Factory is Apache-2.0 but adds a UI and many packages |
 | Tkinter (part of Python) | desktop window (D32) | P7, in use | ships with Python (PSF-2.0; Tcl/Tk under its BSD-style license); nothing to install on Windows; Debian/Ubuntu: `sudo apt install python3-tk` |
 | PySide6 | Qt UI; not chosen: the web page (D27) and the Tkinter window (D32) need no package | P7 | LGPL-3.0 / GPL-3.0 / commercial: copyleft, ask first |
 | OpenCC | Simplified to Traditional fallback, if needed (not needed so far: `metrics.simplified_to_traditional` covers it) | P3/P4 | Apache-2.0 (verify) |
@@ -228,11 +231,14 @@ Check the exact version's license when adding anything:
 | D32 | Desktop window (P7): `chatsim gui`, opened by double-clicking `chatsim-gui.bat` (it starts `pythonw`, so no console window stays open). Tkinter, part of Python. Everything in one window: people, import (choose file, which name is me, person id, a check against the saved people), the example index, the chat, models (D34), settings on two tabs, packs. The logic is in `app.Core`, without window code, and is tested with the stub Ollama; `gui.py` only shows results. Slow work runs in background threads that hand results to the main thread through a queue; Tk objects are touched and freed by the main thread only (the window objects stay referenced until the program ends). An error at start shows in a message box, because a double-clicked program has no console. The web page and the terminal chat stay. | The owner found the web page not easy to use (a terminal must stay open, an address with a token) and asked for something to start directly. Tkinter needs no package and meets the need, so the LGPL PySide6 is not needed (rule 4, and the employer's rule to prefer a permissive option). It works the same on Windows and Linux and shows Chinese with the system fonts. Python stops with "Tcl_AsyncDelete" if a background thread frees the last reference to a Tk window (seen in the tests). |
 | D33 | `chatsim uninstall` (`uninstall.bat`, `uninstall.sh`) removes what `setup` installed and asks before each removal (`--check` lists only, `--yes` answers yes): the models chatsim uses (tier models, the embedding models, this PC's chosen ones), removed through Ollama; other models are kept and listed. Then `.venv`. Ollama itself only with `--ollama` (winget on Windows; on Linux it prints the official removal steps, which need administrator rights). The saved people and this PC's settings only with `--data`, after typing DELETE (or `--yes --data`); the vault folder and anything else in it stay. The code folder stays. The .bat runs with the system Python (`CHATSIM_NO_VENV=1`), because a program running from `.venv` cannot delete it. | The owner asked for a way to remove the packages again. Removing only chatsim's own things keeps other programs that use Ollama or its models working. Private data gets a stronger confirmation than a y/N because it cannot be restored without a pack. |
 | D34 | Models can be changed while the program runs. Window: the Model box (this run only) and the Models dialog (installed and suggested models with size, "fits this PC", measured tokens per second and a note; Use now, Make default, Download, Remove, Free memory). Terminal `chat`: `/model [TAG]`, `/models`, `/examples [N]`. A switch applies from the next reply on, keeps the conversation and frees the old model's memory; "Make default" saves `chat_model` (or `embedding_model`) in `settings.json`. A download starts only after a question that shows its size. Closing the window frees the memory of chatsim's models at once (unless `keep_alive` is `-1`), never models of other programs, all at the same time (a big model takes over a second). | The owner wants to trade speed for quality without restarting. The measured speed shows what a model really does on this PC; keeping the conversation lets the owner compare models with "Another reply". The memory of the old model is not needed any more (D30: normal use of the PC comes first). |
+| D35 | Fine-tuning toolchain (P5-1, decided on paper): TRL + PEFT + transformers + bitsandbytes on PyTorch, in a separate environment `.venv-train` that only the training PC gets (`chatsim setup --train`, after asking). QLoRA by default, plain LoRA when the GPU has room. The starting recipe, the pins and the three ways to serve the result with Ollama (adapter line, GGUF adapter, merged model) are in `docs/TRAINING.md`. Training runs offline (`HF_HUB_OFFLINE`, no telemetry, `report_to="none"`) and keeps every copy of chat text inside the vault. | Every part is permissive (read from the wheel metadata of the exact versions; `tqdm` is Q11) and runs on Windows directly; TRL reads the records that `export-finetune` already writes, so the wrapper stays thin. Unsloth needs an AGPL-3.0 helper (rule 4) and LLaMA-Factory adds a UI and many packages that chatsim does not need. A separate environment keeps the app's `.venv` small and free of training code, and PCs that do not train never install it. Ollama advises adapters that are not QLoRA for its `ADAPTER` line, so the smoke test on the training PC decides how a version is served. |
+| D36 | One person, one kind of export (P8-1, planned): a person saved from a LINE PC export takes no LINE phone export, and the other way round; `import` explains this and suggests importing the phone export as a new person (`--person NEW_ID`), comparing with `stats`, and removing the PC one when the phone one is complete (`docs/LINE_PHONE_FORMAT.md`). | The store already refuses another parser (D15). The two apps write placeholders, calls and notices differently (`Stickers` against `[貼圖]`), so the same message would get two keys and be stored twice. A shared form for both importers is not worth it: the phone export is usually the longer one, so it can replace the PC one. |
 
 ## 10. Open questions for the owner
 
 * **Q1 UI**: answered 2026-12-31 ("whichever is best"): a local web page, D27. The owner found it not easy to use (2027-01-01): a desktop window was added, D32.
-* **Q2 Phone export**: moved to a later phase by the owner (2026-12-31). When P8-1 starts: a small sample (a few lines, names and text changed) of a LINE phone export.
+* **Q2 Phone export**: moved to a later phase by the owner (2026-12-31). A sample came on 2027-01-01 (Traditional Chinese interface; format in `docs/LINE_PHONE_FORMAT.md`).
+  Still wanted, with names and text changed: the cases listed at the end of that file (several-line message, photo, file, voice, calls, unsent, 12-hour time, English interface).
 * **Q3 Fine-tune hardware**: which PC will train, and how much VRAM does its NVIDIA GPU have? (`setup.bat --check` on each PC prints it.) Training stays local (rule 2: no GPU rental, the chats would leave the PC).
   P5 waits for this answer. The development PC has no NVIDIA GPU, so it cannot train in a useful time. The resource principle for training is decided (D30).
 * **Q4 Reply style**: answered 2026-12-31 (defaults kept): 1-3 short bubbles, at most 5 shown. The settings in DESIGN section 6 change the behaviour further.
@@ -246,6 +252,9 @@ Check the exact version's license when adding anything:
 * **Q9 Embedding model download (P4-4)**: answered 2026-12-31 (the owner allowed what the project needs): both models were downloaded and compared on invented data (D31).
   The final choice on the real chat is the owner's run of `index`, `eval-generate`, `eval-style` and `blind-test`.
 * **Q10 Pack encryption (P6-1)**: answered 2026-12-31: `cryptography` in `.venv` (D29).
+* **Q11 tqdm for training (P5)**: `transformers` and `huggingface_hub` need `tqdm` (progress bars), which is MPL-2.0 AND MIT. MPL-2.0 is a weak copyleft
+  license: its duties apply to changed copies of its files that are passed on to others. chatsim would use it unchanged, only in `.venv-train` on the
+  training PC, and pass nothing on. Rule 4 asks before copyleft: may it be used there? (`docs/TRAINING.md` section 3.)
 
 ## 11. Handoff protocol
 
@@ -255,6 +264,18 @@ Check the exact version's license when adding anything:
 4. If you must stop in the middle, write down exactly where you are in the handoff log (files touched, what works, what does not).
 
 ## 12. Handoff log (newest first)
+
+* **2027-01-01, Claude (fifth session): P5-1 drafted; P8 detailed.**
+  The owner asked what is left, then to finish everything. Done, documents only (no code changed in this session):
+  * `docs/TRAINING.md` (P5-1, D35): toolchain TRL + PEFT, pins with licenses read from the wheel metadata of the exact versions, the recipe, privacy
+    during training, resource control, three ways to serve with Ollama, a smoke test, a checklist for the training PC. New question Q11 (`tqdm`, MPL-2.0).
+  * `docs/LINE_PHONE_FORMAT.md` (P8-1): the LINE phone format, from a short sample the owner gave (the doc's examples are invented; no name or
+    text from the sample is in the repository), and D36 (one person, one kind of export).
+  * `docs/ROADMAP.md`: details for P8-1 (LINE phone), P8-3 (Telegram, WhatsApp), P8-4 (groups) and P8-5 (ask the chat).
+  * DESIGN sections 7 and 13 point to TRAINING.md; `.gitignore` ignores `.venv-*/`; the README points to the plan.
+
+  Next, in order: P8-1 (ready to build), P8-3 and P8-5, the small ideas (DESIGN section 6), and import and settings on the web page.
+  P8-4 after the owner's answers (ROADMAP); P5-2 to P5-5 after Q3 and Q11, on the training PC; P8-2 needs a sample; P8-6 needs Linux or WSL.
 
 * **2027-01-01, Claude (fourth session): desktop window, uninstall, changing models while running.**
   The owner asked for (1) an easier UI that starts directly, (2) a way to remove the installed packages, (3) changing the model while the program runs.

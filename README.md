@@ -3,7 +3,7 @@
 Reads a chat export, saves the other person, and simulates how they would reply, with a local AI model (Ollama) on your own PC.
 **Status:** setup and uninstall scripts, importing, saving people, chat statistics, simulated chat (desktop window, web page and terminal),
 changing the model while it runs, example search, evaluation, per-PC settings and encrypted packs to move people to another PC work.
-Fine-tuning comes next (see `docs/ROADMAP.md`).
+Fine-tuning comes next (see `docs/ROADMAP.md`; the plan is in `docs/TRAINING.md`).
 Developers and other agents: start with `AGENTS.md`. Setting up another PC: `docs/NEW_PC.md`.
 
 ## Quick start (Windows)

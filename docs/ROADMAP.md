@@ -89,8 +89,8 @@ Both are far better than word overlap and close to each other, so the smaller `q
 
 | Task | What |
 |---|---|
-| P5-1 | `docs/TRAINING.md`: choose the toolchain (LLaMA-Factory, Unsloth or TRL + PEFT) after checking license, Windows support and VRAM needs; pin versions; write a reproducible recipe (QLoRA, rank, learning rate, epochs, sequence length). WeClone is AGPL-3.0: read it for ideas, copy nothing. |
-| P5-2 | `chatsim train PERSON --base <tag> [--from-scratch\|--continue]` as a thin wrapper that calls the external tool and writes `adapters/<base-slug>/vNNNN/` + `manifest.json` (base tag and digest, dataset hash, parameters, date, scores). Heavy dependencies stay outside the core package. |
+| P5-1 | `docs/TRAINING.md`: choose the toolchain (LLaMA-Factory, Unsloth or TRL + PEFT) after checking license, Windows support and VRAM needs; pin versions; write a reproducible recipe (QLoRA, rank, learning rate, epochs, sequence length). WeClone is AGPL-3.0: read it for ideas, copy nothing. **Drafted (2027-01-01): `docs/TRAINING.md`** (D35: TRL + PEFT; pins with licenses, recipe, the three ways to serve with Ollama, resource control, smoke test, checklist). The first run on the training PC confirms it (its section 11). |
+| P5-2 | `chatsim train PERSON --base <tag> [--from-scratch\|--continue]` as a thin wrapper that calls the external tool and writes `adapters/<base-slug>/vNNNN/` + `manifest.json` (base tag and digest, dataset hash, parameters, date, scores). Heavy dependencies stay outside the core package: the worker runs with the Python of `.venv-train`, which `chatsim setup --train` creates after asking (TRAINING.md section 3). Add `.venv-train` to `SKIP_DIRS` in `tests/test_hygiene.py`, which today skips only `.venv` and `venv`. |
 | P5-3 | Ollama integration: generate a Modelfile (`FROM <base>`, `ADAPTER <path>`), `ollama create chatsim-<person>-vNNNN`, refuse an adapter whose base tag differs from the PC's model and fall back to route A. |
 | P5-4 | Evaluation gate and versions: compare with the retrieval baseline, `chatsim adapters PERSON` to list, activate and roll back. Retrain policy from DESIGN section 8. |
 | P5-5 | Resource control (D30, DESIGN section 7): training as a background process at low priority; limits (VRAM, CPU threads, batch size) and profiles `light` / `balanced` / `full`; checkpoints with pause, stop and resume; an optional time window; a warning (or a pause) while a chat uses the same GPU. |
@@ -147,12 +147,67 @@ downloads and removals only after a question; closing frees only chatsim's model
 
 | Task | What |
 |---|---|
-| P8-1 | LINE phone export importer. Moved to a later phase by the owner (2026-12-31). **Needs a small sample from the owner** (a few lines, names and text changed). Reported to be tab-separated and different per language (unverified). |
+| P8-1 | LINE phone export importer (`importers/line_phone.py`, parser `line_phone-v1`). Moved to a later phase by the owner (2026-12-31); a sample came on 2027-01-01 (Traditional Chinese interface) and the format is in `docs/LINE_PHONE_FORMAT.md`. **Ready to build**: the rules marked *expected* there are built as written and checked with the next sample. |
 | P8-2 | LINE PC export in other interface languages (Chinese): needs a sample. |
 | P8-3 | Telegram JSON (`result.json`) and WhatsApp `.txt` importers. |
 | P8-4 | Group chats: more than two participants; "simulate member X" with the others as context; the `import` command drops its exactly-two check. |
 | P8-5 | "Ask the chat": questions answered from a person's history using the retrieval index; chat insights. |
-| P8-6 | Linux check: paths, `nvidia-smi`, run the tests on Linux. |
+| P8-6 | Linux check: paths, `nvidia-smi`, run the tests on Linux. Needs a Linux PC, or WSL on Windows (new software: the owner's OK first). |
+
+Details (written 2027-01-01, before any code; adjust them while building):
+
+**P8-1 LINE phone** (`importers/line_phone.py`)
+* Implements `docs/LINE_PHONE_FORMAT.md`. `sniff`: the `[LINE] ` header with day lines that carry a Chinese weekday, or at least 5 lines of
+  time, tab, name, tab next to such day lines. The PC importer already returns 0 for tab-separated files, so the two never compete.
+* `ParseResult` gets an optional `partner` (the name in the header): the window preselects the other participant as "me", and `import`
+  shows which name it suggests (a participant name, as today, never message text).
+* Importing a phone export into a person saved from a PC export, or the other way round, stops with a message that explains D36 instead of the
+  general parser message.
+* Acceptance: invented samples in `tests/samples.py` for the header, day lines (a date with the wrong weekday inside a message stays text), tabs
+  inside the text, every placeholder, calls, notices, messages with several lines with and without quotes, 12-hour times, CRLF and a BOM;
+  a LINE PC file is not taken by this importer, and the other way round; the owner checks one real export with `sniff` and `import --dry-run`
+  (counts only).
+
+**P8-3 Telegram** (`importers/telegram_json.py`)
+* Source: Telegram Desktop, "Export chat history" of one chat, format "Machine-readable JSON": the file `result.json` (media folders are ignored).
+  A whole-account export (a `chats.list`) is refused with a message that says to export one chat.
+* Fields: `type` (`message` or `service`), `date` (local time, cut to the minute; `seq` keeps repeats in the same minute), `from`, `text` (a string,
+  or a list of strings and objects with a `text` field, joined), `photo`, `media_type`, `forwarded_from`. An edited message holds its final text.
+* Kinds: `photo` -> photo; `media_type` `sticker` -> sticker (its `sticker_emoji` is not stored as text: nobody typed it); `video_file`, `video_message`,
+  `animation` -> video; `voice_message`, `audio_file` and other files -> file; the service action `phone_call` -> call. Other service lines are system
+  events counted by `action`; forwarded messages are skipped and counted (`forwarded`), because nobody in the chat typed them (like D18).
+* `sniff`: a JSON object with a `messages` list whose items have `type` and `date`. Names come whole from `from`, so D16 never applies.
+
+**P8-3 WhatsApp** (`importers/whatsapp_txt.py`)
+* Source: "Export chat", "Without media": a `.txt` file (some phones put it in a zip: unzip first).
+* Line layouts: Android `5/1/26, 21:05 - Name: text`, iOS `[5/1/26, 21:05:30] Name: text`; a line without this header continues the previous message.
+  Remove the invisible marks U+200E and U+202F before matching, and the suffix `<This message was edited>`.
+* Day or month first, and 12- or 24-hour time, follow the phone's settings. The importer decides the date order from the whole file (a first number
+  above 12 means day first, a second number above 12 means month first); when the file cannot tell, `import` stops and asks for
+  `--date-order dmy|mdy`, like `--names` (D16).
+* Lines without `Name:` (the encryption notice, group changes) and "This message was deleted" / "You deleted this message" are system events.
+  `<Media omitted>` (Android) -> file; iOS `image omitted`, `sticker omitted`, `video omitted`, `audio omitted`, `document omitted` -> photo, sticker, video, file, file.
+* Phones set to another language (for example Chinese) write these lines, dates and times differently: English first; other languages need a small
+  sample with names and text changed, like P8-2.
+
+Acceptance (both): invented samples for every layout in `tests/samples.py`; the same checks as LINE (redaction after parsing, `seq` after redaction,
+no message text in any output, an importer `version`); the owner checks one real export with `sniff` and `import --dry-run`, which print counts only.
+
+**P8-4 Groups**
+* `import FILE --me NAME --group ID` accepts more than two participants; `person.json` gets `kind: "group"` and `members`. Two-person imports stay as today.
+* Simulate a member: `chat ID --as NAME` (in the window: a member list). For member X the replies are X's turns, the context is the turns before them
+  from anyone, each line labelled with a short member label, so the model sees who said what.
+* Datasets, index and stats per member: index ids include the member; stats and logs number the members (`member1`, ...) instead of naming them (D11).
+* Ask the owner when it starts: simulate one member (as above) or the whole group (who writes next, and what)? Is "suggest my reply" wanted in groups?
+
+**P8-5 Ask the chat**
+* `chatsim ask PERSON "QUESTION"` and an Ask tab in the window. The question is embedded and compared with windows of the chat (about 10 turns each,
+  stored as vectors without text, like the index, D25); the best windows are read from `messages.jsonl` with their dates and given to the chat model,
+  which answers and names the dates it used. Without an index, word-overlap search finds the windows (as in route A).
+* Insights: a page of numbers from `stats` (messages per month, reply delays, active hours), shown to the owner in the window only.
+* It shows chat text to the owner by design, like `chat`: agents run it on invented data only, and logs print counts only (rule 1).
+* Acceptance: an invented chat with known facts (an invented trip on an invented date). With the stub Ollama the right windows are found; with the
+  real model, checked by hand, the answer names the date.
 
 ---
 

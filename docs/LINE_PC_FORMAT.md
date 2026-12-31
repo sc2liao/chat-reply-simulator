@@ -82,7 +82,7 @@ after redaction; they do not count as replies, see `models.has_own_text`).
   Since `line_pc-v2` such an export is not recognised (its day lines have no English weekday), which is safer than reading it with wrong placeholder kinds.
 * Other LINE notices that were not in the reference export (album, note, poll, location, voice message, other payment texts):
   they are stored as typed text until a sample shows their exact form.
-* LINE phone exports: reportedly tab-separated and different per language (unverified). A sample is needed (ROADMAP P8).
+* LINE phone exports: a different, tab-separated format, described in `docs/LINE_PHONE_FORMAT.md` (importer planned, P8-1).
 * Group chats: more than two names are detected, but `import` accepts exactly two for now.
 
 ## Adding another format

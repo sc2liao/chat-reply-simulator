@@ -2,7 +2,7 @@
 
 Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`) and P7 (local web page, desktop window with
 model management) are implemented and tested.
-P5 (fine-tuning) and P8 (more importers) are design only. Keep this file true. When a decision changes, edit it here and add a line to the
+P5 (fine-tuning; toolchain and recipe in `docs/TRAINING.md`) and P8 (more importers; task details in `docs/ROADMAP.md`) are design only. Keep this file true. When a decision changes, edit it here and add a line to the
 decision log in `AGENTS.md`.
 
 ## 1. What the program does
@@ -190,13 +190,16 @@ Planned right after retrieval works and the evaluation harness exists (the owner
 
 * **Data**: P2 exports exchanges as chat-format JSONL (`system` + context turns as `user`/`assistant` + the person's reply as the final `assistant`).
   The person is `assistant`, the owner is `user`. Bubbles of one turn are joined with a newline; the runtime splits on newlines (decision D10).
-* **Method**: LoRA or QLoRA on the same base model tag that the target PC runs. Rough memory need for QLoRA on a 7-8B model is about 6-8 GB of VRAM at minimum, 16 GB comfortable;
-  bigger bases need more. Training needs more memory than answering, so train on the strongest PC with an NVIDIA GPU (Q3: which one?).
+* **Method** (toolchain, pins and recipe: `docs/TRAINING.md`, decision D35): LoRA or QLoRA with TRL + PEFT on the publisher's original weights of the base
+  that the target PCs run (e.g. `Qwen/Qwen3-8B` for `qwen3:8b`), in a separate environment `.venv-train` that only the training PC has.
+  The starting recipe needs about 8-10 GB of GPU memory for an 8B base, 12-16 GB is comfortable; bigger bases need more. Training needs more memory than answering, so train on the strongest PC with an NVIDIA GPU (Q3: which one?).
   Training stays on the owner's PCs: renting a GPU would send the (redacted) chats to another company, which rule 2 excludes unless the owner explicitly decides otherwise.
 * **Hardware reality**: a PC without an NVIDIA GPU (like the development PC) would need days for one training run and would be busy all that time,
   so the program will not offer training there. Such a PC still uses adapters trained elsewhere, if it runs the same base model.
 * **Output**: `adapters/<base-slug>/vNNNN/` with the adapter files and `manifest.json` (base tag and digest, dataset hash, parameters, date, evaluation scores). Never overwrite an older version.
-* **Serving**: an Ollama Modelfile with `FROM <base tag>` and `ADAPTER <path>`, then `ollama create chatsim-<person>-vNNNN`. A mismatch between the base the adapter was trained on and the `FROM` model gives erratic output, so the program checks the tags before activating.
+* **Serving**: an Ollama Modelfile with `FROM <base tag>` and `ADAPTER <path>`, then `ollama create chatsim-<person>-vNNNN`, if Ollama accepts the adapter for the base's
+  model family (directly or converted to GGUF with llama.cpp); otherwise a merged model per version. Ollama advises adapters that are not QLoRA for its `ADAPTER` line,
+  so a QLoRA adapter may need the merged way (TRAINING.md section 8). A mismatch between the base the adapter was trained on and the `FROM` model gives erratic output, so the program checks the tags before activating.
 * **Gate**: an adapter is used only if it beats the retrieval baseline on the held-out data (P2 metrics + a blind test). Otherwise keep route A.
 * Retrieval and fine-tuning can be combined (adapter model + retrieved examples).
 
@@ -296,9 +299,11 @@ the two sides write very differently, so a *per-person* style is learnable, but 
 * Answered (2026-12-31): `think: false` on `/api/chat` works on Ollama 0.40.26 for qwen3:8b and qwen2.5:7b. The program uses only the native API, not the OpenAI-compatible one.
 * How many examples suit the small tiers (qwen3:1.7b/4b)? The table guesses 4 and 3; measure with `eval-style` on a PC of that tier.
 * Photos and stickers in replies: the owner kept the default (2026-12-31, Q6): the examples show `[sticker]` and `[photo]`, so a reply may contain them.
-* Does Ollama's `ADAPTER` line load a LoRA trained on the chosen Qwen base? Ollama's adapter import was documented for only some model families, so test it
-  on the installed version at the start of P5-1. If it does not work, the fallback is a merged model per person (several GB each) instead of a small adapter.
-* Which training tool runs well on the training PC (Windows directly, or Linux)? Decide in P5-1 on that PC, after Q3; a Linux subsystem (WSL) would be new software and needs the owner's OK.
+* Does Ollama's `ADAPTER` line load a LoRA trained on the chosen Qwen base? Ollama's adapter import was documented for only some model families, and its guide
+  advises adapters that are not QLoRA. The smoke test on the training PC tries the three ways of TRAINING.md section 8 (adapter line, GGUF adapter, merged model)
+  and records the one that works. The fallback, a merged model, costs several GB per version instead of a small adapter.
+* Training tool: chosen on paper in P5-1 (D35: TRL + PEFT + transformers + bitsandbytes, which run on Windows directly). The first run on the training PC
+  confirms it (TRAINING.md section 11); a Linux subsystem (WSL) would be new software and needs the owner's OK.
 * Does `cpu_threads` (Ollama's `num_thread`) make Ollama reload a model that is already loaded with another value? If the owner changes it often, measure it with `chat --timing`.
 
 ## 14. Setting up a PC (`chatsim setup`, `setup_pc.py`)
