@@ -1,0 +1,280 @@
+"""Simulated replies (P3-4, P4-3): prompt building, reply cleaning, and the chat loop.
+
+Prompt (DESIGN section 6): system text for the role and language + a block of real example
+exchanges (from retrieve.ExamplePicker) + the live conversation as user/assistant messages.
+The reply is split on newlines into bubbles (decision D10). The program only shows replies;
+it never sends anything to anyone (AGENTS.md, rule 3), and the live conversation is not saved.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from .dataset import Person, bubble_text
+from .llm import ChatResult, OllamaClient, strip_think
+from .metrics import simplified_to_traditional
+from .models import Exchange
+from .prompts import LANG_ZH_HANT, check_role, examples_intro, labels, system_prompt
+from .retrieve import Dialog, ExamplePicker, render_dialog, turn_dialog
+
+MAX_BUBBLES = 5
+_LABEL_RE = re.compile(r"^\s*(?:對方|我|Them|Me|them|me|THEM|ME)\s*[:：]\s*")
+_QUOTES = {"「": "」", "『": "』", '"': '"', "“": "”"}
+
+
+@dataclass
+class LiveTurn:
+    role: str                     # "me" or "them"
+    bubbles: List[str] = field(default_factory=list)
+
+
+def live_dialog(transcript: Sequence[LiveTurn]) -> Dialog:
+    return [(t.role, list(t.bubbles)) for t in transcript]
+
+
+def colon(language: str) -> str:
+    return "：" if language == LANG_ZH_HANT else ": "
+
+
+def examples_block(examples: Sequence[Exchange], person: Person, role: str, language: str, context_turns: int) -> str:
+    """The examples as short transcripts, one bubble per line with a speaker label."""
+    lab = labels(language)
+    word = "例" if language == LANG_ZH_HANT else "Example"
+    parts = [examples_intro(role, language)]
+    for i, ex in enumerate(examples, 1):
+        dialog = turn_dialog(ex.context[-context_turns:], person) + [(role, [bubble_text(b) for b in ex.reply.bubbles])]
+        parts.append(f"{word} {i}\n" + render_dialog(dialog, lab, colon(language)))
+    return "\n\n".join(parts)
+
+
+def build_messages(
+    person: Person,
+    role: str,
+    transcript: Sequence[LiveTurn],
+    examples: Sequence[Exchange],
+    language: str,
+    live_turns: int = 8,
+    example_context_turns: int = 2,
+) -> List[Dict[str, str]]:
+    """Chat messages for Ollama. The side being simulated (`role`) is the assistant."""
+    check_role(role)
+    system = system_prompt(role, language)
+    if examples:
+        system += "\n\n" + examples_block(examples, person, role, language, example_context_turns)
+    msgs: List[Dict[str, str]] = [{"role": "system", "content": system}]
+    for t in transcript[-live_turns:]:
+        r = "assistant" if t.role == role else "user"
+        text = "\n".join(b for b in t.bubbles if b)
+        if not text:
+            continue
+        if msgs[-1]["role"] == r:
+            msgs[-1]["content"] += "\n" + text
+        else:
+            msgs.append({"role": r, "content": text})
+    while len(msgs) > 1 and msgs[1]["role"] == "assistant":
+        del msgs[1]
+    return msgs
+
+
+def clean_bubble(line: str, language: str) -> str:
+    """One output line as a bubble: no speaker label, no wrapping quotes; Simplified repaired for Traditional chats."""
+    s = _LABEL_RE.sub("", line.strip())
+    if len(s) >= 2 and s[0] in _QUOTES and s.endswith(_QUOTES[s[0]]):
+        s = s[1:-1].strip()
+    if language == LANG_ZH_HANT:
+        s = simplified_to_traditional(s)
+    return s
+
+
+def split_bubbles(text: str, language: str) -> List[str]:
+    bubbles = [clean_bubble(line, language) for line in strip_think(text).split("\n")]
+    return [b for b in bubbles if b][:MAX_BUBBLES]
+
+
+class BubbleStream:
+    """Turns streamed text into finished bubbles as soon as each line ends."""
+
+    def __init__(self, language: str, on_bubble: Callable[[str], None]):
+        self.language = language
+        self.on_bubble = on_bubble
+        self.buffer = ""
+        self.bubbles: List[str] = []
+
+    def _emit(self, line: str) -> None:
+        b = clean_bubble(line, self.language)
+        if b and len(self.bubbles) < MAX_BUBBLES:
+            self.bubbles.append(b)
+            self.on_bubble(b)
+
+    def feed(self, piece: str) -> None:
+        self.buffer += piece
+        if self.buffer.lstrip().startswith("<think>"):
+            if "</think>" not in self.buffer:
+                return
+            self.buffer = strip_think(self.buffer)
+        while "\n" in self.buffer:
+            line, self.buffer = self.buffer.split("\n", 1)
+            self._emit(line)
+
+    def finish(self) -> List[str]:
+        if not self.buffer.lstrip().startswith("<think>"):
+            self._emit(self.buffer)
+        self.buffer = ""
+        return self.bubbles
+
+
+class Simulator:
+    """Generates replies for a saved person. `pickers` maps a role to its ExamplePicker (or None: no examples)."""
+
+    def __init__(
+        self,
+        person: Person,
+        client: OllamaClient,
+        model: str,
+        pickers: Optional[Dict[str, Optional[ExamplePicker]]] = None,
+        picker_factory: Optional[Callable[[str], Optional[ExamplePicker]]] = None,
+        examples: int = 6,
+        language: Optional[str] = None,
+        temperature: float = 0.8,
+        max_reply_tokens: int = 120,
+        live_turns: int = 8,
+        example_context_turns: int = 2,
+        refresh: str = "turn",
+    ):
+        """refresh: "turn" = new examples for every message (most relevant); "start" = examples chosen for the
+        first message and kept until reset(), so the prompt start stays the same and Ollama can reuse its
+        cache: on a PC without a GPU this turns ~10 s of prompt reading per message into well under a second."""
+        if refresh not in ("turn", "start"):
+            raise ValueError("refresh must be 'turn' or 'start'")
+        self.person = person
+        self.client = client
+        self.model = model
+        self.pickers: Dict[str, Optional[ExamplePicker]] = dict(pickers or {})
+        self.picker_factory = picker_factory
+        self.examples = examples
+        self.language = language or person.language()
+        self.temperature = temperature
+        self.max_reply_tokens = max_reply_tokens
+        self.live_turns = live_turns
+        self.example_context_turns = example_context_turns
+        self.refresh = refresh
+        self._kept: Dict[str, List[Exchange]] = {}
+
+    def picker(self, role: str) -> Optional[ExamplePicker]:
+        if role not in self.pickers and self.picker_factory is not None:
+            self.pickers[role] = self.picker_factory(role)
+        return self.pickers.get(role)
+
+    def reset(self) -> None:
+        """Forget the kept examples (a new conversation starts)."""
+        self._kept.clear()
+
+    def messages_for(self, transcript: Sequence[LiveTurn], role: str) -> Tuple[List[Dict[str, str]], List[Exchange]]:
+        picker = self.picker(role)
+        if not picker:
+            examples: List[Exchange] = []
+        elif self.refresh == "start" and role in self._kept:
+            examples = self._kept[role]
+        else:
+            examples = picker.pick(live_dialog(transcript), self.examples)
+            self._kept[role] = examples
+        msgs = build_messages(self.person, role, transcript, examples, self.language,
+                              self.live_turns, self.example_context_turns)
+        return msgs, examples
+
+    def reply(
+        self,
+        transcript: Sequence[LiveTurn],
+        role: str,
+        on_bubble: Optional[Callable[[str], None]] = None,
+    ) -> Tuple[List[str], ChatResult]:
+        """The simulated reply of `role` to the conversation so far, as bubbles."""
+        msgs, _ = self.messages_for(transcript, role)
+        options = {"temperature": self.temperature, "top_p": 0.9, "num_predict": self.max_reply_tokens}
+        if on_bubble is None:
+            result = self.client.chat(self.model, msgs, options=options, keep_alive="10m")
+            return split_bubbles(result.text, self.language), result
+        stream = BubbleStream(self.language, on_bubble)
+        result = self.client.chat(self.model, msgs, options=options, keep_alive="10m", on_text=stream.feed)
+        return stream.finish(), result
+
+
+HELP = (
+    "commands: /mode  switch between 'simulate them' and 'suggest my reply'\n"
+    "          /regen another reply for the last message   /clear start over\n"
+    "          /timing show or hide the speed              /quit  leave (or Ctrl+Z / Ctrl+D)"
+)
+
+
+def describe(mode: str) -> str:
+    return "simulate them (you type as yourself)" if mode == "them" else \
+        "suggest my reply (you type what they wrote)"
+
+
+def run_chat(
+    sim: Simulator,
+    mode: str = "them",
+    input_fn: Optional[Callable[[str], str]] = None,
+    print_fn: Optional[Callable[[str], None]] = None,
+    show_timing: bool = False,
+) -> int:
+    """The interactive loop. Returns 0. Errors from Ollama are shown and the loop goes on."""
+    from .llm import OllamaError
+
+    input_fn = input_fn or (lambda prompt: input(prompt))      # looked up at call time (tests replace it)
+    print_fn = print_fn or (lambda text: print(text, flush=True))
+    check_role(mode)
+    transcript: List[LiveTurn] = []
+    print_fn(f"mode: {describe(mode)}. /help lists the commands. Nothing is sent to anyone; nothing is saved.")
+    while True:
+        try:
+            line = input_fn("you> " if mode == "them" else "they wrote> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print_fn("")
+            return 0
+        if not line:
+            continue
+        if line.startswith("/"):
+            cmd = line.split()[0].lower()
+            if cmd in ("/quit", "/exit", "/q"):
+                return 0
+            if cmd == "/help":
+                print_fn(HELP)
+                continue
+            if cmd == "/mode":
+                mode = "me" if mode == "them" else "them"
+                print_fn(f"mode: {describe(mode)}")
+                continue
+            if cmd == "/clear":
+                transcript.clear()
+                sim.reset()
+                print_fn("conversation cleared")
+                continue
+            if cmd == "/timing":
+                show_timing = not show_timing
+                print_fn(f"timing {'on' if show_timing else 'off'}")
+                continue
+            if cmd != "/regen":
+                print_fn(f"unknown command {cmd}; /help lists the commands")
+                continue
+            if transcript and transcript[-1].role == mode:
+                transcript.pop()
+            if not transcript:
+                print_fn("nothing to answer yet")
+                continue
+        else:
+            transcript.append(LiveTurn("me" if mode == "them" else "them", [line]))
+        label = "them" if mode == "them" else "me (suggestion)"
+        try:
+            bubbles, result = sim.reply(transcript, mode, on_bubble=lambda b: print_fn(f"{label}> {b}"))
+        except OllamaError as exc:
+            print_fn(f"error: {exc}")
+            print_fn("(type /regen to try again)")
+            continue
+        if bubbles:
+            transcript.append(LiveTurn(mode, bubbles))
+        else:
+            print_fn("(no reply; type /regen to try again)")
+        if show_timing:
+            print_fn(f"  [{result.timing()}]")

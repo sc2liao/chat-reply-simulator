@@ -18,9 +18,15 @@ from . import __version__
 from .clean import REDACT_MODES, assign_seq, redact_messages, redaction_profile
 from .dataset import DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, bubble_text, iter_chats, load_person, person_split
 from .importers import IMPORTERS, ImporterError, detect, parser_id
+from .llm import OllamaError
 from .metrics import style_distance, style_metrics
 from .models import KIND_EMPTY
-from .prompts import ROLES
+from .prompts import ROLES, labels
+from .runtime import EXAMPLE_CONTEXT_TURNS, QUERY_TURNS, RETRIEVAL_MODES, SetupError, index_for, picker_factory, resolve
+from .settings import DEFAULTS as SETTING_DEFAULTS
+from .settings import SPEC as SETTING_SPEC
+from .settings import load_overrides, set_value, settings_path
+from .simulate import LiveTurn, Simulator, run_chat
 from .stats import compute_stats, format_stats
 from .store import StoreError, Vault, inside_git_worktree, slugify, write_text_file
 
@@ -30,7 +36,7 @@ class CliError(Exception):
 
 
 def _setup_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
         reconf = getattr(stream, "reconfigure", None)
         if reconf:
             try:
@@ -371,6 +377,220 @@ def cmd_eval_style(args: argparse.Namespace) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ P3/P4: runtime commands
+def cmd_settings(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    if args.key and (args.value is not None or args.unset):
+        set_value(vault.root, args.key, None if args.unset else args.value)
+    elif args.key and args.key not in SETTING_SPEC:
+        raise CliError(f"Unknown setting '{args.key}'. Known: {', '.join(SETTING_SPEC)}")
+    overrides = load_overrides(vault.root)
+    print(f"settings file: {settings_path(vault.root)}")
+    for key in ([args.key] if args.key else list(SETTING_SPEC)):
+        value = overrides.get(key, SETTING_DEFAULTS[key])
+        source = "set on this PC" if key in overrides else "default"
+        shown = "(from the hardware tier)" if value is None else json.dumps(value)
+        print(f"  {key:<20} {shown:<28} {source:<15} {SETTING_SPEC[key][2]}")
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    problems = 0
+    rt = resolve(vault)
+    hwinfo = rt.hardware
+    gpus = ", ".join(f"{g['name']} {g['vram_gb']:g} GB" for g in hwinfo["gpus"]) or "none (no nvidia-smi)"
+    ram = f"{hwinfo['ram_gb']:g} GB" if hwinfo["ram_gb"] else "unknown"
+    print(f"hardware: {hwinfo['os']}, RAM {ram}, NVIDIA GPU: {gpus}")
+    print(f"tier: {rt.tier['name']} ({rt.tier['reason']}) -> chat model {rt.tier['chat_model']}, "
+          f"{rt.tier.get('examples', '?')} examples per reply")
+    overrides = load_overrides(vault.root)
+    print(f"settings: {settings_path(vault.root)}"
+          + (" (" + ", ".join(f"{k}={v}" for k, v in overrides.items()) + ")" if overrides else " (no overrides)"))
+    print(f"using: chat model {rt.chat_model}, embedding model {rt.embedding_model}, {rt.examples} examples")
+    models: Optional[List[str]] = None
+    try:
+        version = rt.client.version()
+        models = rt.client.list_models()
+        print(f"ollama: answers at {rt.client.base_url} (version {version}, {len(models)} models)")
+    except OllamaError as exc:
+        print(f"ollama: {exc}")
+        problems += 1
+    missing = []
+    if models is not None:
+        for purpose, tag in (("chat", rt.chat_model), ("embedding", rt.embedding_model)):
+            ok = rt.client.has_model(tag, models)
+            print(f"model {purpose}: {tag} - {'installed' if ok else 'MISSING'}")
+            if not ok:
+                missing.append(tag)
+    if missing:
+        problems += 1
+        print("To download the missing models (large downloads; chatsim never downloads anything by itself), run:")
+        for tag in missing:
+            print(f"  ollama pull {tag}")
+    if not hwinfo["gpus"]:
+        print("note: without an NVIDIA GPU the chat model runs on the CPU: expect a few seconds per reply, "
+              "longer for the first reply while the model loads.")
+    for p in vault.list_persons():
+        info = index_for(vault, load_person(vault, p["id"])).info()
+        status = (f"index {info['model']}, " + ", ".join(f"{r} {n}" for r, n in sorted(info["items"].items()))) \
+            if info else "no embedding index (chatsim index PERSON)"
+        print(f"person {p['id']}: {p.get('counts', {}).get('total', 0)} messages, {status}")
+    return 1 if problems else 0
+
+
+def _simulator(vault: Vault, person, rt, retrieval: str, before: Optional[str] = None,
+               notes: Optional[List[str]] = None, context_turns: int = DEFAULT_CONTEXT_TURNS,
+               refresh: Optional[str] = None) -> Simulator:
+    opts = rt.options()
+    return Simulator(
+        person, rt.client, rt.chat_model,
+        picker_factory=picker_factory(vault, person, rt, retrieval, before=before, notes=notes, context_turns=context_turns),
+        examples=rt.examples, temperature=opts["temperature"], max_reply_tokens=opts["max_reply_tokens"],
+        live_turns=opts["live_turns"], example_context_turns=EXAMPLE_CONTEXT_TURNS,
+        refresh=refresh or opts["refresh"],
+    )
+
+
+def cmd_chat(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    person = load_person(vault, args.person)
+    rt = resolve(vault, model=args.model, examples=args.examples)
+    notes: List[str] = []
+    sim = _simulator(vault, person, rt, args.retrieval, notes=notes)
+    sim.picker(args.mode)                      # build it now, so its note is shown before the first message
+    when = "for every message" if sim.refresh == "turn" else "once per conversation (/clear picks new ones)"
+    print(f"simulating {person.pid} with {rt.chat_model}; {rt.examples} example replies, chosen {when}")
+    for n in notes:
+        print(f"  {n}")
+    return run_chat(sim, args.mode, show_timing=args.timing)
+
+
+def cmd_index(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    person = load_person(vault, args.person)
+    rt = resolve(vault)
+    if not rt.client.has_model(rt.embedding_model):
+        raise OllamaError(f"The embedding model '{rt.embedding_model}' is not on this PC. "
+                          f"Download it once with:  ollama pull {rt.embedding_model}")
+    roles = list(ROLES) if args.role == "both" else [args.role]
+    index = index_for(vault, person)
+
+    def progress(done: int, total: int) -> None:
+        print(f"  embedded {done}/{total}", flush=True)
+
+    res = index.build(person, rt.client, rt.embedding_model, roles, labels(person.language()),
+                      query_turns=QUERY_TURNS, rebuild=args.rebuild, progress=progress)
+    info = index.info()
+    print(("rebuilt" if res["rebuilt"] or args.rebuild else "updated")
+          + f" index for {person.pid} with {rt.embedding_model}: {res['added']} added, {res['kept']} kept, "
+          f"{res['removed']} removed; items " + ", ".join(f"{r} {n}" for r, n in sorted(info["items"].items()))
+          + f"; vector size {info['dim']}")
+    return 0
+
+
+def _even_sample(items: List, n: int) -> List:
+    """n items spread evenly over the list (deterministic)."""
+    if n >= len(items):
+        return list(items)
+    step = len(items) / n
+    return [items[int(i * step)] for i in range(n)]
+
+
+def _context_transcript(person, ex) -> List[LiveTurn]:
+    return [LiveTurn(person.role_of(t.sender), [bubble_text(b) for b in t.bubbles]) for t in ex.context]
+
+
+def cmd_eval_generate(args: argparse.Namespace) -> int:
+    vault = Vault(args.vault)
+    person = load_person(vault, args.person)
+    rt = resolve(vault, model=args.model, examples=args.examples)
+    train, test, cutoff = person_split(person, args.role, args.context_turns, args.test_fraction)
+    if not test:
+        raise CliError("Not enough replies for a test set. Import more of the chat or raise --test-fraction.")
+    chosen = _even_sample(test, args.limit)
+    notes: List[str] = []
+    sim = _simulator(vault, person, rt, args.retrieval, before=cutoff, notes=notes, context_turns=args.context_turns,
+                     refresh="turn")
+    sim.picker(args.role)
+    for n in notes:
+        print(f"  {n} (only replies before the test period)")
+    rows, seconds = [], 0.0
+    for i, ex in enumerate(chosen, 1):
+        bubbles, result = sim.reply(_context_transcript(person, ex), args.role)
+        seconds += result.total_seconds
+        rows.append({"reply_ts": ex.reply.start, "reply": "\n".join(bubbles)})
+        print(f"  generated {i}/{len(chosen)} ({result.total_seconds:.1f} s)", flush=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    data = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    out = vault.write_person_file(person.pid, ["evals", f"candidates-{args.role}-{stamp}.jsonl"], data)
+    meta = {"person": person.pid, "role": args.role, "model": rt.chat_model, "retrieval": args.retrieval,
+            "examples": rt.examples, "test_period_from": cutoff, "generated": len(rows),
+            "seconds_total": round(seconds, 1), "created": _now(), "chatsim": __version__}
+    write_text_file(out.with_name(out.name[:-len(".jsonl")] + ".meta.json"), json.dumps(meta, indent=2) + "\n")
+    print(f"wrote {len(rows)} candidate replies to {out} (average {seconds / max(len(rows), 1):.1f} s per reply)")
+    print(f"next: chatsim eval-style {person.pid} --role {args.role} --candidates \"{out}\"")
+    return 0
+
+
+def cmd_blind_test(args: argparse.Namespace) -> int:
+    """Shows chat text on purpose: the owner judges real against generated replies (never run by agents on real data)."""
+    vault = Vault(args.vault)
+    person = load_person(vault, args.person)
+    rt = resolve(vault, model=args.model, examples=args.examples)
+    train, test, cutoff = person_split(person, args.role, DEFAULT_CONTEXT_TURNS, args.test_fraction)
+    if not test:
+        raise CliError("Not enough replies for a test set. Import more of the chat or raise --test-fraction.")
+    rng = random.Random(args.seed)
+    rounds = rng.sample(test, min(args.rounds, len(test)))
+    sim = _simulator(vault, person, rt, args.retrieval, before=cutoff, refresh="turn")
+    lab = labels(person.language())
+    print(f"blind test: {len(rounds)} rounds. Each round shows a conversation and two replies of "
+          f"'{lab[args.role]}': one real, one generated by {rt.chat_model}.")
+    correct = answered = 0
+    for n, ex in enumerate(rounds, 1):
+        try:
+            generated, _ = sim.reply(_context_transcript(person, ex), args.role)
+        except OllamaError as exc:
+            print(f"error: {exc}")
+            break
+        real = [bubble_text(b) for b in ex.reply.bubbles]
+        print(f"\n--- round {n}/{len(rounds)}")
+        for t in ex.context:
+            for b in t.bubbles:
+                print(f"  {lab[person.role_of(t.sender)]}: {bubble_text(b)}")
+        real_first = rng.random() < 0.5
+        for name, bubbles in zip("AB", (real, generated) if real_first else (generated, real)):
+            print(f"{name}:")
+            for b in bubbles or ["(empty)"]:
+                print(f"     {b}")
+        try:
+            answer = input("which one is real? [a/b, s = skip, q = quit] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("")
+            break
+        if answer == "q":
+            break
+        if answer not in ("a", "b"):
+            continue
+        answered += 1
+        hit = (answer == "a") == real_first
+        correct += int(hit)
+        print("right: that was the real one" if hit else "wrong: the other one was real")
+    if not answered:
+        print("no rounds answered; nothing saved")
+        return 0
+    print(f"\nyou found the real reply in {correct} of {answered} rounds ({100 * correct / answered:.0f}%). "
+          "Around 50% means you could not tell real and generated replies apart.")
+    path = vault.person_path(person.pid, "evals", "blind-tests.jsonl")
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    record = {"at": _now(), "role": args.role, "model": rt.chat_model, "retrieval": args.retrieval,
+              "examples": rt.examples, "rounds": answered, "correct": correct}
+    write_text_file(path, old + json.dumps(record) + "\n")
+    print(f"score saved in {path}")
+    return 0
+
+
 # ------------------------------------------------------------------ parser
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
@@ -378,7 +598,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="chatsim",
-        description="Chat-reply simulator - Phase 1: import chat exports and keep them as saved people.",
+        description="Chat-reply simulator: import chat exports as saved people and simulate their replies "
+                    "with a local model (Ollama). Nothing is ever sent to anyone.",
     )
     parser.add_argument("--version", action="version", version=f"chatsim {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -438,6 +659,52 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=0, help="seed for the random-real-reply baseline (default 0)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.set_defaults(func=cmd_eval_style)
+
+    p = sub.add_parser("settings", parents=[common], help="show or change this PC's settings (model, Ollama address)")
+    p.add_argument("key", nargs="?", help="setting to show or change")
+    p.add_argument("value", nargs="?", help="new value")
+    p.add_argument("--unset", action="store_true", help="go back to the default")
+    p.set_defaults(func=cmd_settings)
+
+    p = sub.add_parser("doctor", parents=[common],
+                       help="check hardware, chosen model, Ollama and missing models (installs nothing)")
+    p.set_defaults(func=cmd_doctor)
+
+    model = argparse.ArgumentParser(add_help=False)
+    model.add_argument("--model", help="chat model tag for this run (default: settings, else the hardware tier)")
+    model.add_argument("--examples", type=int, help="example replies per answer (default: settings, else the tier)")
+    model.add_argument("--retrieval", choices=RETRIEVAL_MODES, default="auto",
+                       help="how examples are found: auto (embedding index if usable, else word overlap), "
+                            "embedding, lexical, none")
+
+    p = sub.add_parser("chat", parents=[common, model], help="chat with a simulation of a saved person")
+    p.add_argument("person")
+    p.add_argument("--mode", choices=ROLES, default="them",
+                   help="them = the program answers as the person (default); me = it suggests your reply")
+    p.add_argument("--timing", action="store_true", help="show the speed after each reply")
+    p.set_defaults(func=cmd_chat)
+
+    p = sub.add_parser("index", parents=[common], help="build or update the embedding index of a saved person")
+    p.add_argument("person")
+    p.add_argument("--role", choices=list(ROLES) + ["both"], default="both", help="whose replies to index (default both)")
+    p.add_argument("--rebuild", action="store_true", help="start over")
+    p.set_defaults(func=cmd_index)
+
+    p = sub.add_parser("eval-generate", parents=[common, model, split],
+                       help="generate replies for held-out conversations (input for eval-style)")
+    p.add_argument("person")
+    p.add_argument("--role", choices=ROLES, default="them", help="whose replies to generate (default them)")
+    p.add_argument("--limit", type=int, default=50, help="how many test conversations (default 50)")
+    p.set_defaults(func=cmd_eval_generate)
+
+    p = sub.add_parser("blind-test", parents=[common, model],
+                       help="guess which reply is real: shows chat text, for the owner only")
+    p.add_argument("person")
+    p.add_argument("--role", choices=ROLES, default="them", help="whose replies to test (default them)")
+    p.add_argument("--rounds", type=int, default=10, help="number of rounds (default 10)")
+    p.add_argument("--test-fraction", type=float, default=DEFAULT_TEST_FRACTION, help="newest share used for testing")
+    p.add_argument("--seed", type=int, help="fixed seed (default: different every run)")
+    p.set_defaults(func=cmd_blind_test)
     return parser
 
 
@@ -446,7 +713,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (ImporterError, StoreError, CliError, OSError, ValueError) as exc:
+    except (ImporterError, StoreError, CliError, OllamaError, SetupError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

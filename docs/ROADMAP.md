@@ -43,7 +43,7 @@ dataset files are written only inside the vault (never the repo); docs updated (
 
 ---
 
-## P3 Runtime with Ollama
+## P3 Runtime with Ollama - DONE (2026-12-31)
 
 Goal: pick the right model for each PC and get a first working simulation (no retrieval yet).
 
@@ -57,9 +57,13 @@ Goal: pick the right model for each PC and get a first working simulation (no re
 Acceptance: tests run against a stub HTTP server in a thread (no real Ollama needed); the REPL loop is tested by feeding stdin;
 a manual run on a real Ollama is recorded in the handoff log (model, tier, timings; **no chat content**); Traditional Chinese output is checked.
 
+Delivered (2026-12-31): all four tasks, plus per-PC settings (P6-2) and example replies found by word overlap, so the first simulation
+already imitates the person without any model download (DESIGN section 6, D24). Extra chat commands: `/clear`, `/timing`, `/help`.
+Replies stream bubble by bubble. The manual run (qwen3:8b on a CPU, invented data) is in the AGENTS.md handoff log.
+
 ---
 
-## P4 Retrieval (route A)
+## P4 Retrieval (route A) - DONE in code (2026-12-31); P4-4 model choice waits for the owner
 
 | Task | What |
 |---|---|
@@ -69,6 +73,14 @@ a manual run on a real Ollama is recorded in the handoff log (model, tier, timin
 | P4-4 | Evaluation with the P2 metrics plus `chatsim blind-test PERSON` (shows real vs generated reply pairs, asks the owner to guess, records the score). Choose the embedding model (`qwen3-embedding:0.6b` vs `bge-m3`) with it and freeze the choice in `config/tiers.json`. |
 
 Acceptance: incremental re-index test; evaluation runs never index the test split; works with no network except the local Ollama; docs updated.
+
+Delivered (2026-12-31): P4-1 to P4-3, and the tools for P4-4: `chatsim eval-generate PERSON` writes generated replies for held-out
+conversations (into `<vault>/persons/<id>/evals/`, then `eval-style` scores them) and `chatsim blind-test PERSON` records the owner's score.
+The index holds every exchange; evaluation runs search only replies before the test cutoff (filtered at search time, a test checks it),
+which is what "never index the test split" was meant to guarantee (D25). Brute-force search in pure Python; `numpy` was not needed.
+**Open (P4-4):** choose the embedding model. It needs the owner's OK to download `qwen3-embedding:0.6b` and `bge-m3` (Q9) and a run on the
+real chat: `chatsim settings embedding_model TAG`, `chatsim index PERSON --rebuild`, `eval-generate` + `eval-style`, `blind-test`; then
+write the winner into `config/tiers.json`. Until then `chat` finds examples by word overlap.
 
 ---
 
@@ -91,8 +103,10 @@ the docs warn that renting a GPU sends the (redacted) chats to another company a
 | Task | What |
 |---|---|
 | P6-1 | `src/chatsim/pack.py`, `chatsim pack PERSON --out FILE.cpack` and `chatsim unpack FILE`. Messages and metadata first, then optional index and adapters. Passphrase prompted with `getpass`, never a command-line argument. Standard authenticated encryption (see DESIGN section 9). |
-| P6-2 | Per-PC `<vault>/settings.json` and `chatsim settings` (show and change model overrides, Ollama URL). |
-| P6-3 | `docs/NEW_PC.md`: set up a new PC in ten minutes (Python, clone, Ollama, `doctor`, `unpack`). |
+| P6-2 | Per-PC `<vault>/settings.json` and `chatsim settings` (show and change model overrides, Ollama URL). **DONE (2026-12-31).** |
+| P6-3 | `docs/NEW_PC.md`: set up a new PC in ten minutes (Python, clone, Ollama, `doctor`, `unpack`). **DONE (2026-12-31)**; the `unpack` step is added with P6-1. |
+
+P6-1 is blocked: Python's standard library has no authenticated cipher, so it needs `cryptography` or the `age` tool, and the owner's OK to install it (Q10).
 
 Acceptance: round trip on invented data; wrong passphrase fails cleanly; a modified pack is detected; unpacking into a vault that already has the person merges without duplicates; no secrets in logs or shell history.
 
