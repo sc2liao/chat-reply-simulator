@@ -1,0 +1,175 @@
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import _path  # noqa: F401
+from chatsim.cli import main
+from chatsim.store import Vault
+from samples import ME, OTHER, SAMPLE_LINE_PC
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main([str(a) for a in argv])
+    return code, out.getvalue(), err.getvalue()
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.export = self.dir / "chat.txt"
+        self.export.write_bytes(SAMPLE_LINE_PC.encode("utf-8"))
+        self.vault = self.dir / "vault"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def do_import(self, *extra):
+        return run("import", self.export, "--me", ME, "--vault", self.vault, *extra)
+
+    def test_sniff(self):
+        code, out, _ = run("sniff", self.export)
+        self.assertEqual(code, 0)
+        self.assertIn("detected: line_pc", out)
+        self.assertIn("messages: 11", out)
+
+    def test_sniff_unknown_file(self):
+        other = self.dir / "other.txt"
+        other.write_text("just some text\n", encoding="utf-8")
+        code, out, _ = run("sniff", other)
+        self.assertEqual(code, 1)
+        self.assertIn("detected: none", out)
+
+    def test_import_persons_stats(self):
+        code, out, err = self.do_import()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("kept: 11", out)
+        self.assertIn("person id: " + OTHER, out)
+        self.assertIn("1 links", out)
+        self.assertIn("1 number runs", out)
+
+        code, out, _ = run("persons", "--vault", self.vault)
+        self.assertEqual(code, 0)
+        self.assertIn(OTHER, out)
+        self.assertIn("messages 11", out)
+
+        code, out, _ = run("stats", OTHER, "--vault", self.vault, "--json")
+        self.assertEqual(code, 0)
+        s = json.loads(out)
+        self.assertEqual(s["messages"], 11)
+        self.assertEqual(s["by_sender"], {"me": 5, "them": 6})
+        self.assertEqual(s["kinds"], {"call": 1, "photo": 1, "sticker": 1, "text": 8})
+        self.assertEqual((s["turns"], s["sessions"]), (9, 2))
+        self.assertEqual(s["exchanges"], {"me": 2, "them": 2})
+        self.assertEqual(s["same_minute_repeats"], 1)
+
+        code, out, _ = run("stats", OTHER, "--vault", self.vault)
+        self.assertEqual(code, 0)
+        self.assertIn("messages: 11", out)
+
+    def test_redaction_is_applied_before_saving(self):
+        self.do_import()
+        texts = [m.text for m in Vault(self.vault).load_messages(OTHER)]
+        self.assertIn("看這個<URL>，然後打 <NUMBER>", texts)
+        self.assertFalse(any("example.com" in t or "0912" in t for t in texts))
+
+    def test_redact_off_keeps_original_text(self):
+        code, out, _ = self.do_import("--redact", "off")
+        self.assertEqual(code, 0)
+        self.assertIn("redaction: OFF", out)
+        texts = [m.text for m in Vault(self.vault).load_messages(OTHER)]
+        self.assertTrue(any("example.com" in t for t in texts))
+
+    def test_importing_twice_adds_nothing_new(self):
+        self.do_import()
+        code, out, _ = self.do_import()
+        self.assertEqual(code, 0)
+        self.assertIn("saved: 0 new, 11 already saved; 11 messages in total", out)
+        self.assertIn("imported before", out)
+
+    def test_changing_redaction_for_a_saved_person_is_refused(self):
+        self.do_import()
+        code, _, err = self.do_import("--redact", "off")
+        self.assertEqual(code, 2)
+        self.assertIn("redaction", err)
+        code, out, _ = run("stats", OTHER, "--vault", self.vault, "--json")
+        self.assertEqual(json.loads(out)["messages"], 11)       # nothing was added
+
+    def test_dry_run_saves_nothing(self):
+        code, out, _ = self.do_import("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("dry run", out)
+        self.assertFalse(self.vault.exists())
+
+    def test_wrong_me_name_is_an_error(self):
+        code, _, err = run("import", self.export, "--me", "nobody", "--vault", self.vault)
+        self.assertEqual(code, 2)
+        self.assertIn("error:", err)
+        self.assertFalse(self.vault.exists())
+
+    def test_missing_file_is_an_error(self):
+        code, _, err = run("import", self.dir / "missing.txt", "--me", ME, "--vault", self.vault)
+        self.assertEqual(code, 2)
+        self.assertIn("error:", err)
+
+    def test_non_utf8_file_is_an_error(self):
+        bad = self.dir / "bad.txt"
+        bad.write_bytes(b"abc \x80\x81\xfa not utf8")
+        code, _, err = run("import", bad, "--me", ME, "--vault", self.vault)
+        self.assertEqual(code, 2)
+        self.assertIn("UTF-8", err)
+
+    def test_utf16_file_with_bom_is_read(self):
+        utf16 = self.dir / "chat16.txt"
+        utf16.write_bytes(SAMPLE_LINE_PC.encode("utf-16"))   # Python adds a BOM
+        code, out, _ = run("import", utf16, "--me", ME, "--vault", self.vault)
+        self.assertEqual(code, 0)
+        self.assertIn("kept: 11", out)
+
+    def test_utf8_file_with_bom_is_read(self):
+        bom = self.dir / "chatbom.txt"
+        bom.write_bytes(SAMPLE_LINE_PC.encode("utf-8-sig"))
+        code, out, _ = run("import", bom, "--me", ME, "--vault", self.vault)
+        self.assertEqual(code, 0)
+        self.assertIn("kept: 11", out)
+
+    def test_person_id_override(self):
+        code, out, _ = self.do_import("--person", "Best Friend")
+        self.assertEqual(code, 0)
+        self.assertIn("person id: best-friend", out)
+
+    def test_remove_needs_confirmation(self):
+        self.do_import()
+        code, _, err = run("remove", OTHER, "--vault", self.vault)
+        self.assertEqual(code, 2)
+        self.assertIn("--yes", err)
+        code, out, _ = run("remove", OTHER, "--vault", self.vault, "--yes")
+        self.assertEqual(code, 0)
+        code, out, _ = run("persons", "--vault", self.vault)
+        self.assertIn("No saved people", out)
+
+    def test_where(self):
+        code, out, _ = run("where", "--vault", self.vault)
+        self.assertEqual((code, out.strip()), (0, str(self.vault)))
+
+    def test_output_never_contains_message_text(self):
+        _, out1, _ = self.do_import()
+        _, out2, _ = run("stats", OTHER, "--vault", self.vault)
+        _, out3, _ = run("sniff", self.export)
+        combined = out1 + out2 + out3
+        for fragment in ("早安", "今天要幹嘛", "好喔", "第一行", "example.com"):
+            self.assertNotIn(fragment, combined)
+
+    def test_usage_error_exits(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                main([])
+
+
+if __name__ == "__main__":
+    unittest.main()

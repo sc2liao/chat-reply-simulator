@@ -1,0 +1,32 @@
+"""Registry of chat-export importers."""
+from __future__ import annotations
+
+from typing import Dict
+
+from .base import Importer, ImporterError, ParseResult
+from .line_pc import LinePcImporter
+
+IMPORTERS: Dict[str, Importer] = {
+    LinePcImporter.name: LinePcImporter(),
+}
+
+DETECT_THRESHOLD = 0.5
+
+
+def detect(text: str) -> Importer:
+    """Pick the importer that recognises `text` best, or raise ImporterError."""
+    best, best_score = None, 0.0
+    for importer in IMPORTERS.values():
+        score = importer.sniff(text)
+        if score > best_score:
+            best, best_score = importer, score
+    if best is None or best_score < DETECT_THRESHOLD:
+        raise ImporterError(
+            "Unrecognised chat export format. Supported: "
+            + ", ".join(sorted(IMPORTERS))
+            + ". See docs/ROADMAP.md (P8) for adding formats such as LINE mobile."
+        )
+    return best
+
+
+__all__ = ["IMPORTERS", "Importer", "ImporterError", "ParseResult", "detect"]

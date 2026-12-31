@@ -1,0 +1,12 @@
+{
+  "_comment": "Chat-model choice per PC. The first tier that matches, top to bottom, wins. A tier that lists both a GPU and a RAM limit matches if EITHER is met. GPU means NVIDIA VRAM. Per-PC overrides go in <vault>/settings.json (Phase 3), never here. Check the tags against the installed Ollama; newer families (e.g. qwen3.5) may be better, compare on the evaluation set (docs/ROADMAP.md, P2) before changing this table.",
+  "embedding_model": "qwen3-embedding:0.6b",
+  "embedding_model_note": "Must be identical on every PC and for indexing and querying, otherwise saved indexes cannot be shared. Compare with bge-m3 on real chats in Phase 4 before freezing the choice.",
+  "tiers": [
+    { "name": "xl", "chat_model": "qwen3:30b", "min_nvidia_gpu_gb": 22, "min_ram_gb": 30 },
+    { "name": "l",  "chat_model": "qwen3:14b", "min_nvidia_gpu_gb": 11 },
+    { "name": "m",  "chat_model": "qwen3:8b",  "min_nvidia_gpu_gb": 6,  "min_ram_gb": 12 },
+    { "name": "s",  "chat_model": "qwen3:4b",  "min_ram_gb": 7 },
+    { "name": "xs", "chat_model": "qwen3:1.7b" }
+  ]
+}

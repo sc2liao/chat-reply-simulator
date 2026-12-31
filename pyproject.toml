@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chatsim"
+version = "0.1.0"
+description = "Chat-reply simulator: import chat exports, save people, simulate their replies with a local model."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []   # standard library only until Phase 3 (see docs/ROADMAP.md)
+
+[project.scripts]
+chatsim = "chatsim.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

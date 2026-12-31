@@ -1,0 +1,40 @@
+# ---------------------------------------------------------------
+# PRIVATE DATA - never commit. Chats, saved people, indexes, trained
+# adapters, packs, raw exports and secrets all stay OUT of git.
+# ---------------------------------------------------------------
+vault/
+persons/
+adapters/
+exports/
+raw/
+*.cpack
+*.cpack.*
+*.jsonl
+*.sqlite
+*.sqlite3
+*.db
+*LINE*.txt
+.env
+.env.*
+settings.local.*
+config.local.*
+# model files
+*.gguf
+*.safetensors
+
+# ---------------------------------------------------------------
+# Python / OS / editors
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

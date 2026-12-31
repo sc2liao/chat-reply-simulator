@@ -1,0 +1,236 @@
+"""The vault: private per-person storage that lives OUTSIDE the git repository.
+
+Layout:
+    <vault>/persons/<id>/person.json      metadata (names, counts, import log)
+    <vault>/persons/<id>/messages.jsonl   one JSON message per line (redacted text)
+
+Later phases add more files next to these (index, adapters, ...), see docs/DESIGN.md.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import unicodedata
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Union
+
+from .models import Message
+
+SCHEMA_VERSION = 1
+_RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
+_ID_RE = re.compile(r"^[\w\-]{1,64}$")
+
+
+class StoreError(Exception):
+    """A problem with the vault. The message is safe to show to the user."""
+
+
+def default_vault_path() -> Path:
+    """$CHATSIM_HOME, else %LOCALAPPDATA%\\chatsim (Windows) or ~/.local/share/chatsim (Linux)."""
+    env = os.environ.get("CHATSIM_HOME")
+    if env:
+        return Path(env)
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "chatsim"
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "chatsim"
+
+
+def slugify(raw: str) -> str:
+    """Make a safe folder id from a display name (letters of any language, digits, - and _)."""
+    s = unicodedata.normalize("NFKC", raw or "").strip().lower()
+    s = re.sub(r"\s+", "-", s)
+    s = re.sub(r"[^\w\-]", "", s)
+    s = re.sub(r"-{2,}", "-", s).strip("-_")
+    s = s[:64].strip("-_")
+    if not s:
+        raise StoreError("Cannot make a person id from that name; pass --person with letters or digits.")
+    if s in _RESERVED:
+        s += "-1"
+    return s
+
+
+def validate_person_id(pid: str) -> str:
+    if not isinstance(pid, str) or not _ID_RE.match(pid) or pid.lower() in _RESERVED:
+        raise StoreError(f"Invalid person id {pid!r}: use letters, digits, '-' or '_' (max 64 characters).")
+    return pid
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _private_dir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path, 0o700)   # no-op on Windows; keeps other users out on Linux
+    except OSError:
+        pass
+
+
+def _atomic_write(path: Path, data: str) -> None:
+    """Write via a temporary file + rename so a crash never leaves a half-written file."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+class Vault:
+    def __init__(self, root: Union[str, "os.PathLike[str]", None] = None):
+        self.root = Path(root) if root else default_vault_path()
+
+    # ---------------------------------------------------------------- paths
+    @property
+    def persons_dir(self) -> Path:
+        return self.root / "persons"
+
+    def person_dir(self, pid: str) -> Path:
+        validate_person_id(pid)
+        return self.persons_dir / pid
+
+    def exists(self, pid: str) -> bool:
+        return (self.person_dir(pid) / "person.json").is_file()
+
+    # ---------------------------------------------------------------- reading
+    def list_persons(self) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        if not self.persons_dir.is_dir():
+            return out
+        for d in sorted(self.persons_dir.iterdir()):
+            meta = d / "person.json"
+            if d.is_dir() and meta.is_file():
+                try:
+                    out.append(json.loads(meta.read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    continue
+        return out
+
+    def load_meta(self, pid: str) -> Dict[str, Any]:
+        path = self.person_dir(pid) / "person.json"
+        if not path.is_file():
+            raise StoreError(f"No saved person '{pid}'. Run `chatsim persons` to list them.")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def load_messages(self, pid: str) -> List[Message]:
+        path = self.person_dir(pid) / "messages.jsonl"
+        if not path.is_file():
+            raise StoreError(f"Saved person '{pid}' has no messages file.")
+        out: List[Message] = []
+        # newline="\n": split only on \n (JSON keeps U+2028 and friends raw inside strings).
+        with open(path, "r", encoding="utf-8", newline="\n") as f:
+            for line in f:
+                line = line.rstrip("\n")
+                if line:
+                    out.append(Message.from_dict(json.loads(line)))
+        return out
+
+    # ---------------------------------------------------------------- writing
+    def add_import(
+        self,
+        pid: str,
+        *,
+        display_name: str,
+        me_name: str,
+        participants: Sequence[str],
+        source_format: str,
+        messages: Sequence[Message],
+        import_info: Optional[Dict[str, Any]] = None,
+        redaction_profile: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Merge `messages` into person `pid` (created if new).
+
+        Messages already stored (same ts/sender/text/seq) are skipped, so importing
+        an overlapping or identical export is safe. Stored text is part of that key,
+        so every import of one person must use the same `redaction_profile`
+        (see clean.redaction_profile); a mismatch is refused. Returns
+        {"added", "duplicates", "total", "already_imported", "meta"}.
+        """
+        pdir = self.person_dir(pid)
+        meta_path = pdir / "person.json"
+        existing: List[Message] = []
+        meta: Dict[str, Any]
+        if meta_path.is_file():
+            meta = self.load_meta(pid)
+            if meta.get("me_name") != me_name:
+                raise StoreError(
+                    f"Person '{pid}' was saved with you as '{meta.get('me_name')}', not '{me_name}'. "
+                    "Use the same --me name, or a different --person id."
+                )
+            if sorted(meta.get("participants", [])) != sorted(participants):
+                raise StoreError(
+                    f"The participants in this file differ from those saved for '{pid}'. "
+                    "Use a different --person id if this is another chat."
+                )
+            saved_profile = meta.get("redaction_profile")
+            if redaction_profile and saved_profile and saved_profile != redaction_profile:
+                raise StoreError(
+                    f"'{pid}' was saved with redaction '{saved_profile}', but this import uses '{redaction_profile}'. "
+                    "Mixing them would create duplicate messages. Remove the person and import all exports again "
+                    "(keep your original export files), or use the same settings as before."
+                )
+            existing = self.load_messages(pid)
+        else:
+            meta = {
+                "schema_version": SCHEMA_VERSION,
+                "id": pid,
+                "display_name": display_name,
+                "me_name": me_name,
+                "participants": list(participants),
+                "source_format": source_format,
+                "created": _now(),
+                "imports": [],
+            }
+
+        have = {m.key() for m in existing}
+        new: List[Message] = []
+        for m in messages:
+            k = m.key()
+            if k not in have:
+                have.add(k)
+                new.append(m)
+        merged = existing + new
+        merged.sort(key=lambda m: m.ts)  # stable: keeps file order inside a minute
+
+        if redaction_profile and not meta.get("redaction_profile"):
+            meta["redaction_profile"] = redaction_profile
+
+        info = dict(import_info or {})
+        sha = info.get("sha256")
+        already = bool(sha) and any(i.get("sha256") == sha for i in meta.get("imports", []))
+        info.update({"at": _now(), "added": len(new), "duplicates": len(messages) - len(new)})
+        meta["imports"] = list(meta.get("imports", [])) + [info]
+
+        counts = Counter(m.kind for m in merged)
+        meta["counts"] = {"total": len(merged), **dict(sorted(counts.items()))}
+        meta["first_ts"] = merged[0].ts if merged else None
+        meta["last_ts"] = merged[-1].ts if merged else None
+        meta["updated"] = _now()
+
+        _private_dir(self.root)
+        _private_dir(self.persons_dir)
+        _private_dir(pdir)
+        _atomic_write(pdir / "messages.jsonl", "".join(m.to_json() + "\n" for m in merged))
+        _atomic_write(meta_path, json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+        return {
+            "added": len(new),
+            "duplicates": len(messages) - len(new),
+            "total": len(merged),
+            "already_imported": already,
+            "meta": meta,
+        }
+
+    def remove_person(self, pid: str) -> None:
+        pdir = self.person_dir(pid)
+        if not pdir.is_dir():
+            raise StoreError(f"No saved person '{pid}'.")
+        if pdir.resolve().parent != self.persons_dir.resolve():
+            raise StoreError("Refusing to delete a folder outside the vault.")
+        shutil.rmtree(pdir)
