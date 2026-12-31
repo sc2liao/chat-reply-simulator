@@ -18,23 +18,29 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif; }
-  .app { display: grid; grid-template-columns: 260px 1fr; height: 100%; }
+  .app { display: grid; grid-template-columns: 270px 1fr; height: 100%; }
   .side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   .brand { font-weight: 700; font-size: 18px; padding: 16px 16px 4px; }
-  .status { padding: 0 16px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); }
+  .status { padding: 0 16px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); white-space: pre-line; }
   .status.bad { color: var(--warn); }
   .section { padding: 12px 16px 4px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   #persons { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
-  #persons button { width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 10px; color: var(--text); cursor: pointer; font: inherit; }
-  #persons button:hover { background: var(--bg); }
-  #persons button.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #persons li { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  #persons .pick { width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 10px; color: var(--text); cursor: pointer; font: inherit; }
+  #persons .pick:hover, #persons .more:hover { background: var(--bg); }
+  #persons .pick.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #persons .more { background: none; border: 0; border-radius: 8px; padding: 8px 10px; color: var(--muted); cursor: pointer; font: inherit; font-size: 18px; line-height: 1; }
   #persons .name { font-weight: 600; display: block; }
   #persons .meta { color: var(--muted); font-size: 12px; }
-  #persons select { margin: 0 10px 8px; max-width: calc(100% - 20px); font: inherit; font-size: 13px; }
+  #persons select { grid-column: 1 / span 2; margin: 0 10px 8px; max-width: calc(100% - 20px); font: inherit; font-size: 13px; }
+  .tools { display: flex; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .job { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; }
+  .job progress { width: 100%; }
+  .job.bad { color: var(--warn); }
   .hint { padding: 12px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
-  .hint code { font-size: 11px; }
   .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
   .who { display: flex; flex-direction: column; min-width: 0; }
@@ -43,6 +49,8 @@
   .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   button.btn { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
   button.btn:hover:not(:disabled) { border-color: var(--accent); }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.btn.danger { background: var(--warn); border-color: var(--warn); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .seg button { font: inherit; font-size: 13px; padding: 6px 12px; border: 0; background: var(--panel); color: var(--text); cursor: pointer; }
@@ -66,10 +74,38 @@
   #input { flex: 1; resize: none; font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); max-height: 160px; }
   #input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
   #send { font: inherit; padding: 0 18px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--panel); color: var(--text); width: min(760px, 94vw); max-height: 90vh; }
+  dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  dialog[open] { display: flex; flex-direction: column; }
+  .dlg-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .dlg-head h2 { font-size: 16px; margin: 0; }
+  .dlg-body { padding: 12px 16px; overflow-y: auto; }
+  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); }
+  .x { background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; }
+  h3 { font-size: 14px; margin: 14px 0 4px; }
+  .small { color: var(--muted); font-size: 12px; margin: 4px 0; }
+  .msg { margin: 8px 0; white-space: pre-line; }
+  .msg.bad { color: var(--warn); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  .grow { flex: 1; min-width: 180px; }
+  .choice { display: block; margin: 4px 0; }
+  input[type=text], input:not([type]), textarea, select { font: inherit; font-size: 14px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  textarea { width: 100%; resize: vertical; }
+  .tabs { display: flex; gap: 4px; padding: 8px 16px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs button { font: inherit; font-size: 13px; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  .answer { white-space: pre-wrap; padding: 8px 10px; border-radius: 8px; background: var(--bg); min-height: 3em; }
+  pre.text { white-space: pre-wrap; word-break: break-word; font: 13px/1.5 ui-monospace, Consolas, "Microsoft JhengHei", monospace; background: var(--bg); padding: 8px 10px; border-radius: 8px; margin: 0; max-height: 50vh; overflow-y: auto; }
+  fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; padding: 6px 12px 10px; }
+  legend { font-weight: 600; font-size: 13px; padding: 0 4px; }
+  .setting { display: grid; grid-template-columns: 220px 1fr; gap: 2px 12px; align-items: center; margin: 8px 0; }
+  .setting .small { grid-column: 2; margin: 0; }
   @media (max-width: 720px) {
     .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    .side { max-height: 34vh; border-right: 0; border-bottom: 1px solid var(--line); }
+    .side { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
     .group { max-width: 88%; }
+    .setting { grid-template-columns: 1fr; }
+    .setting .small { grid-column: 1; }
   }
 </style>
 </head>
@@ -80,8 +116,12 @@
     <div class="status" id="status">connecting…</div>
     <div class="section">People</div>
     <ul id="persons"></ul>
-    <div class="hint">Add a person: <code>chatsim import FILE --me "YOUR NAME"</code><br>
-      Nothing here is sent to anyone, and conversations are not saved.</div>
+    <div class="tools">
+      <button class="btn" id="open-import" title="Save a chat export from LINE, Telegram or WhatsApp as a person">Import a chat…</button>
+      <button class="btn" id="open-settings" title="This PC's settings">Settings…</button>
+    </div>
+    <div class="job" id="job" hidden><div id="job-text"></div><progress id="job-progress"></progress></div>
+    <div class="hint">Nothing here is sent to anyone, and conversations are not saved. ⋯ next to a person: ask about the chat, statistics, note, example index, remove.</div>
   </aside>
   <main class="main">
     <header class="top">
@@ -99,7 +139,8 @@
     <section class="log" id="log" aria-live="polite">
       <div class="empty">Choose a person on the left, then type a message.<br>
         <b>Simulate them</b>: you write as yourself and the program answers the way they would.<br>
-        <b>Suggest my reply</b>: you paste what they wrote and the program suggests how you would answer.</div>
+        <b>Suggest my reply</b>: you paste what they wrote and the program suggests how you would answer.<br>
+        No one saved yet? <b>Import a chat…</b> at the bottom left.</div>
     </section>
     <footer class="composer">
       <textarea id="input" rows="1" disabled placeholder="Choose a person first"></textarea>
@@ -107,6 +148,102 @@
     </footer>
   </main>
 </div>
+
+<dialog id="dlg-import" aria-labelledby="imp-title">
+  <div class="dlg-head"><h2 id="imp-title">Import a chat</h2><button class="x" data-close aria-label="Close">✕</button></div>
+  <div class="dlg-body">
+    <h3>1. The chat export</h3>
+    <p class="small">LINE for PC: open the chat, use the menu at the top right and choose “Save chat” (scroll up first, so older
+      messages are included). LINE on a phone: the chat's menu &gt; Settings &gt; Export chat history. Telegram Desktop: the chat's
+      menu &gt; Export chat history, format “Machine-readable JSON” (choose result.json). WhatsApp: the chat's menu &gt; More &gt;
+      Export chat (unzip it if it comes as a zip). The file is read on this PC only; what is saved is the same as with
+      <code>chatsim import</code>: the messages (links and long numbers masked), never the file.</p>
+    <div class="row"><input type="file" id="imp-file" accept=".txt,.json"></div>
+    <p class="msg" id="imp-found"></p>
+    <div id="imp-names" hidden>
+      <p class="msg">A name may be cut at a space. Type both full names exactly as the app shows them:</p>
+      <div class="row"><input id="imp-name1" aria-label="first name"><input id="imp-name2" aria-label="second name">
+        <button class="btn" id="imp-names-read">Read again</button></div>
+    </div>
+    <div id="imp-order" hidden>
+      <p class="msg">The dates in this file can be read two ways. How does your phone write 31 January 2026?</p>
+      <div class="row"><label><input type="radio" name="imp-order" value="dmy" checked> 31/1/26 (day first)</label>
+        <label><input type="radio" name="imp-order" value="mdy"> 1/31/26 (month first)</label>
+        <button class="btn" id="imp-order-read">Read again</button></div>
+    </div>
+    <div id="imp-step2" hidden>
+      <h3>2. Which name is you?</h3>
+      <div id="imp-me"></div>
+      <label class="choice"><input type="checkbox" id="imp-group"> A group chat (more than two people): in the chat you choose the member to simulate</label>
+      <h3>3. Save it</h3>
+      <div class="row"><label for="imp-id">Person id:</label><input id="imp-id" size="26">
+        <span class="small">(a short name for the folder; the same id adds to a saved person)</span></div>
+      <label class="choice"><input type="checkbox" id="imp-mask" checked> Mask links, e-mail addresses and long numbers before saving (recommended)</label>
+      <label class="choice"><input type="checkbox" id="imp-index" checked> Build the example index after the import (recommended)</label>
+      <label class="choice" id="imp-merge-row" hidden><input type="checkbox" id="imp-merge"> It is the same chat: add it to the saved person anyway</label>
+    </div>
+    <p class="msg" id="imp-result"></p>
+  </div>
+  <div class="dlg-foot"><button class="btn primary" id="imp-go" disabled>Import</button><button class="btn" data-close>Close</button></div>
+</dialog>
+
+<dialog id="dlg-person" aria-labelledby="p-title">
+  <div class="dlg-head"><h2 id="p-title">Person</h2><button class="x" data-close aria-label="Close">✕</button></div>
+  <div class="tabs" role="tablist">
+    <button data-tab="ask" class="on">Ask about the chat</button>
+    <button data-tab="stats">Statistics</button>
+    <button data-tab="note">Note</button>
+    <button data-tab="index">Example index</button>
+    <button data-tab="remove">Remove</button>
+  </div>
+  <div class="dlg-body">
+    <section data-pane="ask">
+      <p class="small">Ask something about this chat, for example “When did we go to Tainan?”. The chat model answers only from
+        the parts of the chat that match the question; they are shown below the answer. Nothing is saved, and nothing leaves this PC.</p>
+      <div class="row"><input id="ask-q" class="grow" maxlength="4000" aria-label="question"><button class="btn primary" id="ask-go">Ask</button></div>
+      <p class="small" id="ask-status"></p>
+      <div class="answer" id="ask-answer"></div>
+      <h3>From these parts of the chat</h3>
+      <pre class="text" id="ask-parts"></pre>
+    </section>
+    <section data-pane="stats" hidden>
+      <p class="small">The numbers of <code>chatsim stats</code>: messages, months, busiest hours, reply delays.</p>
+      <pre class="text" id="stats-text"></pre>
+    </section>
+    <section data-pane="note" hidden>
+      <p class="small">A few words about this chat: who they are to you, their age, how they usually talk. chatsim puts it into
+        every prompt (and into the fine-tuning data), so the replies fit better. It stays on this PC and travels only inside packs.</p>
+      <textarea id="note-text" rows="5" aria-label="note"></textarea>
+      <div class="row"><span class="small grow" id="note-count"></span><button class="btn primary" id="note-save">Save</button></div>
+      <p class="msg" id="note-status"></p>
+    </section>
+    <section data-pane="index" hidden>
+      <p class="msg" id="index-state"></p>
+      <p class="small">With the index, example replies are found by meaning instead of by shared words, which fits the person
+        better. Building it needs the example search model and takes a while without an NVIDIA GPU (about an hour for a long chat).
+        Keep this page open while it runs: closing it stops the build, and what was built is kept for the next one.</p>
+      <div class="row"><button class="btn primary" id="index-go">Build index</button>
+        <button class="btn" id="index-rebuild" title="Throw the index away and embed everything again">Rebuild from scratch</button></div>
+    </section>
+    <section data-pane="remove" hidden>
+      <p class="msg" id="rm-text"></p>
+      <button class="btn danger" id="rm-go">Remove…</button>
+      <p class="msg" id="rm-status"></p>
+    </section>
+  </div>
+</dialog>
+
+<dialog id="dlg-settings" aria-labelledby="set-title">
+  <div class="dlg-head"><h2 id="set-title">Settings for this PC</h2><button class="x" data-close aria-label="Close">✕</button></div>
+  <div class="dlg-body">
+    <p class="small">An empty field means automatic. Changes apply from the next reply on. The settings stay on this PC
+      (data folder), never in git or in packs.</p>
+    <div id="set-form"></div>
+    <p class="msg" id="set-status"></p>
+  </div>
+  <div class="dlg-foot"><button class="btn primary" id="set-save">Save</button><button class="btn" data-close>Cancel</button></div>
+</dialog>
+
 <script nonce="{{NONCE}}">
 "use strict";
 (function () {
@@ -118,16 +255,26 @@
   const token = sessionStorage.getItem("chatsim-token") || "";
   const $ = (id) => document.getElementById(id);
   const log = $("log"), input = $("input"), send = $("send");
-  let session = null, mode = "them", labels = {me: "Me", them: "Them"}, name = "", busy = false;
+  let session = null, current = "", mode = "them", labels = {me: "Me", them: "Them"}, name = "", busy = false;
+  let st = {persons: [], chat_model: "", embedding_model: "", gpu: false, max_upload: 0, note_max: 500};
+  let job = null;                                      // an index build that runs from this page
 
-  function headers() { return {"Content-Type": "application/json", "X-Chatsim-Token": token}; }
+  function headers(json) {
+    const h = {"X-Chatsim-Token": token};
+    if (json !== false) h["Content-Type"] = "application/json";
+    return h;
+  }
+
+  async function answerOf(res) {
+    const data = await res.json().catch(() => ({error: "No answer from chatsim (is it still running?)"}));
+    if (!res.ok) throw new Error(data.error || ("error " + res.status));
+    return data;
+  }
 
   async function api(path, body) {
     const res = await fetch(path, body === undefined ? {headers: headers()} :
       {method: "POST", headers: headers(), body: JSON.stringify(body)});
-    const data = await res.json().catch(() => ({error: "No answer from chatsim (is it still running?)"}));
-    if (!res.ok) throw new Error(data.error || ("error " + res.status));
-    return data;
+    return answerOf(res);
   }
 
   async function stream(path, body, onItem) {
@@ -157,6 +304,12 @@
     if (text !== undefined) node.textContent = text;      // never innerHTML: chat text stays text
     return node;
   }
+
+  function say(id, text, bad) { const n = $(id); n.textContent = text || ""; n.classList.toggle("bad", !!bad); }
+
+  function num(n) { return Number(n || 0).toLocaleString(); }
+
+  function personOf(id) { return st.persons.find((p) => p.id === id); }
 
   function scroll() { log.scrollTop = log.scrollHeight; }
 
@@ -201,9 +354,15 @@
                          "Paste what " + (name || "they") + " wrote. Enter sends, Shift+Enter starts a new bubble.");
   }
 
+  function indexText(p) {
+    if (p.index === "ready") return " · index";
+    if (p.index === "rebuild") return " · index: rebuild";
+    return "";
+  }
+
   async function loadState() {
     try {
-      const st = await api("/api/state");
+      st = await api("/api/state");
       const status = $("status");
       status.textContent = st.chat_model + " · tier " + st.tier + (st.gpu ? " · GPU" : " · CPU") +
         (st.ollama.ok ? " · Ollama " + st.ollama.version : "");
@@ -211,15 +370,20 @@
       if (!st.ollama.ok) status.textContent += "\n" + st.ollama.error;
       const list = $("persons");
       list.replaceChildren();
-      if (!st.persons.length) list.append(el("li", "meta", "No saved people yet."));
+      if (!st.persons.length) list.append(el("li", "meta", "No saved people yet: Import a chat… below."));
       for (const p of st.persons) {
-        const b = el("button");
+        const b = el("button", "pick");
         b.dataset.id = p.id;
-        b.append(el("span", "name", p.name),
-                 el("span", "meta", p.messages + " messages · " + p.first + " – " + p.last + (p.index ? " · index" : "") +
+        b.classList.toggle("on", p.id === current);
+        b.append(el("span", "name", p.label),
+                 el("span", "meta", num(p.messages) + " messages · " + p.first + " – " + p.last + indexText(p) +
                                     (p.group ? " · group of " + (p.members.length + 1) : "")));
+        const more = el("button", "more", "⋯");
+        more.title = "Ask about the chat, statistics, note, example index, remove";
+        more.setAttribute("aria-label", "More for " + p.label);
+        more.addEventListener("click", () => openPerson(p.id));
         const li = el("li");
-        li.append(b);
+        li.append(b, more);
         if (p.group) {                          // a group chat: choose the member to simulate
           const sel = el("select");
           sel.setAttribute("aria-label", "member to simulate");
@@ -243,11 +407,11 @@
 
   async function choose(id, button, sel) {
     if (busy) return;
-    document.querySelectorAll("#persons button").forEach((b) => b.classList.toggle("on", b === button));
+    document.querySelectorAll("#persons .pick").forEach((b) => b.classList.toggle("on", b === button));
     clearLog("Starting…");
     try {
       const s = await api("/api/session", {person: id, mode, member: sel ? sel.value : ""});
-      session = s.session; labels = s.labels; name = s.name;
+      session = s.session; current = s.person; labels = s.labels; name = s.name;
       if (sel && s.member) sel.value = String(s.member);
       $("who").textContent = s.group ? s.name + " · " + s.group : s.name;
       $("notes").textContent = describeNotes(s);
@@ -256,11 +420,29 @@
       setBusy(false);
       input.focus();
     } catch (e) {
-      session = null;
+      session = null; current = "";
       clearLog();
       showError(e.message);
       setBusy(false);
     }
+  }
+
+  function endSession(message) {
+    session = null; current = ""; name = "";
+    $("who").textContent = "Choose a person";
+    $("notes").textContent = "";
+    clearLog(message);
+    setMode(mode);
+    setBusy(false);
+  }
+
+  async function reloadSession() {                 // the open conversation with new settings, messages or index
+    if (!session) return;
+    try {
+      const s = await api("/api/reload", {session});
+      labels = s.labels;
+      $("notes").textContent = describeNotes(s);
+    } catch (e) { showError(e.message); }
   }
 
   function describeNotes(s) {
@@ -309,6 +491,334 @@
     reply("/api/send", {session, text});
   }
 
+  // ------------------------------------------------------------ import (the same steps as the window's)
+  const imp = {upload: null, sniff: null, names: null, order: null, autoId: "", done: false};
+
+  function openImport() {
+    Object.assign(imp, {upload: null, sniff: null, names: null, order: null, autoId: "", done: false});
+    $("imp-file").value = "";
+    for (const id of ["imp-names", "imp-order", "imp-step2", "imp-merge-row"]) $(id).hidden = true;
+    $("imp-merge").checked = false;
+    $("imp-id").value = "";
+    say("imp-found", ""); say("imp-result", "");
+    $("imp-go").textContent = "Import";
+    $("imp-go").disabled = true;
+    $("dlg-import").showModal();
+  }
+
+  async function uploadFile() {
+    const file = $("imp-file").files[0];
+    if (!file) return;
+    Object.assign(imp, {upload: null, sniff: null, names: null, order: null, done: false});
+    for (const id of ["imp-names", "imp-order", "imp-step2", "imp-merge-row"]) $(id).hidden = true;
+    $("imp-merge").checked = false;
+    $("imp-go").textContent = "Import";
+    $("imp-go").disabled = true;
+    say("imp-result", "");
+    if (st.max_upload && file.size > st.max_upload) {
+      say("imp-found", "The file is larger than " + Math.round(st.max_upload / 1048576) + " MB; a chat export is usually " +
+          "much smaller. Is it the right file? (chatsim import FILE in a terminal reads any size.)", true);
+      return;
+    }
+    say("imp-found", "Reading the file…");
+    try {
+      const res = await fetch("/api/import/upload", {method: "POST", body: file,
+        headers: Object.assign(headers(false), {"Content-Type": "application/octet-stream"})});
+      const s = await answerOf(res);
+      imp.upload = s.upload;
+      sniffed(s);
+    } catch (e) { say("imp-found", e.message, true); }
+  }
+
+  async function readAgain() {                     // with both full names, or with the date order
+    say("imp-found", "Reading the file…");
+    try { sniffed(await api("/api/import/read", {upload: imp.upload, names: imp.names, date_order: imp.order})); }
+    catch (e) { say("imp-found", e.message, true); }
+  }
+
+  function sniffed(s) {
+    imp.sniff = s;
+    for (const id of ["imp-names", "imp-order", "imp-step2"]) $(id).hidden = true;
+    if (s.error) { say("imp-found", "chatsim does not know this file: " + s.error, true); return; }
+    const parts = s.participants.map(([n, c]) => n + " (" + num(c) + " messages)").join(", ");
+    say("imp-found", "Found a " + s.format_name + " chat with " + num(s.messages) + " messages: " + parts + "." +
+        (s.warnings.length ? "\n" + s.warnings.join("\n") : ""));
+    if (s.uncertain_names.length) {
+      const names = s.participants.map((p) => p[0]);
+      $("imp-name1").value = names[0] || ""; $("imp-name2").value = names[1] || "";
+      $("imp-names").hidden = false;
+      return;
+    }
+    if (s.uncertain_date_order) { $("imp-order").hidden = false; return; }
+    if (s.participants.length < 2) {
+      say("imp-result", "Found " + s.participants.length + " people who wrote. A chat needs at least two.", true);
+      return;
+    }
+    const box = $("imp-me");
+    box.replaceChildren();
+    for (const [n] of s.participants) {
+      const label = el("label", "choice"), radio = el("input");
+      radio.type = "radio"; radio.name = "imp-me"; radio.value = n; radio.checked = n === s.me;
+      radio.addEventListener("change", meChanged);
+      label.append(radio, document.createTextNode(" " + n));
+      box.append(label);
+    }
+    $("imp-group").checked = s.group;
+    $("imp-step2").hidden = false;
+    meChanged();
+  }
+
+  function chosenMe() {
+    const r = document.querySelector("#imp-me input:checked");
+    return r ? r.value : "";
+  }
+
+  function meChanged() {
+    const s = imp.sniff, me = chosenMe(), names = s ? s.participants.map((p) => p[0]) : [];
+    if (!names.includes(me)) { $("imp-go").disabled = true; return; }
+    const groupChat = $("imp-group").checked;
+    const auto = groupChat ? s.group_id : (names.length === 2 ? (s.ids[me] || "") : "");
+    if ($("imp-id").value === "" || $("imp-id").value === imp.autoId) { imp.autoId = auto; $("imp-id").value = auto; }
+    if (names.length > 2 && !groupChat) {
+      say("imp-result", "Found " + names.length + " people: tick “A group chat”, or, if this is a chat between two " +
+          "people, a name was read wrongly.", true);
+      $("imp-go").disabled = true;
+      return;
+    }
+    if (!imp.done) say("imp-result", "");
+    $("imp-go").disabled = false;
+  }
+
+  async function doImport() {
+    if (imp.done) { $("dlg-import").close(); return; }
+    const me = chosenMe(), groupChat = $("imp-group").checked, pid = $("imp-id").value.trim();
+    if (!imp.upload || !me) return;
+    if (groupChat && !pid) {
+      say("imp-result", "Type an id for the group in “Person id” (letters, digits, - or _), for example family.", true);
+      return;
+    }
+    $("imp-go").disabled = true;
+    say("imp-result", "Checking and saving…");
+    try {
+      const r = await api("/api/import/save", {upload: imp.upload, me, person: pid, names: imp.names,
+        date_order: imp.order, group: groupChat, mask: $("imp-mask").checked, merge: $("imp-merge").checked});
+      if (r.another) {
+        say("imp-result", r.another + " Change the person id to save it as another person, or tick the box below " +
+            "if it really is the same chat.", true);
+        $("imp-merge-row").hidden = false;
+        $("imp-go").disabled = false;
+        return;
+      }
+      say("imp-result", "Saved for “" + r.person + "”: " + num(r.added) + " new messages, " + num(r.duplicates) +
+          " already saved; " + num(r.total) + " in total." + (r.already_imported ? " This exact file was imported before." : ""));
+      imp.done = true; imp.upload = null;
+      $("imp-go").textContent = "Done";
+      $("imp-go").disabled = false;
+      await loadState();
+      if (current === r.person) await reloadSession();
+      if ($("imp-index").checked && r.added > 0) buildIndex(r.person, false);
+    } catch (e) {
+      say("imp-result", e.message, true);
+      $("imp-go").disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------ the example index (runs in the sidebar)
+  async function buildIndex(pid, rebuild) {
+    if (job) return;
+    const p = personOf(pid), who = p ? p.label : pid;
+    job = {pid};
+    $("job").hidden = false;
+    $("job").classList.remove("bad");
+    $("job-progress").hidden = false;
+    $("job-progress").removeAttribute("value");
+    $("job-text").textContent = "Building the example index for " + who + "…";
+    try {
+      await stream("/api/index", {person: pid, rebuild: !!rebuild}, (item) => {
+        if (item.progress) {
+          const [d, t] = item.progress;
+          $("job-progress").max = t; $("job-progress").value = d;
+          $("job-text").textContent = "Building the example index for " + who + ": " + num(d) + "/" + num(t);
+        } else if (item.error) {
+          throw new Error(item.error);
+        } else if (item.done) {
+          $("job-text").textContent = "Example index ready for " + who + ": " + num(item.items) + " past conversations.";
+        }
+      });
+      await loadState();
+      if (current === pid) await reloadSession();
+    } catch (e) {
+      $("job-text").textContent = e.message;
+      $("job").classList.add("bad");
+    } finally {
+      job = null;
+      $("job-progress").hidden = true;
+    }
+  }
+
+  window.addEventListener("beforeunload", (e) => {       // closing the page stops a build (its work is kept)
+    if (job) { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  // ------------------------------------------------------------ one person: ask, statistics, note, index, remove
+  let shown = "", asking = false;
+
+  function openPerson(pid) {
+    const p = personOf(pid);
+    if (!p) return;
+    shown = pid;
+    $("p-title").textContent = p.label;
+    $("ask-q").value = ""; $("ask-answer").textContent = ""; $("ask-parts").textContent = ""; say("ask-status", "");
+    tab("ask");
+    $("dlg-person").showModal();
+    $("ask-q").focus();
+  }
+
+  function tab(which) {
+    document.querySelectorAll("#dlg-person .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === which));
+    document.querySelectorAll("#dlg-person [data-pane]").forEach((s) => { s.hidden = s.dataset.pane !== which; });
+    const p = personOf(shown);
+    if (which === "stats") loadStats();
+    if (which === "note") loadNote();
+    if (which === "index" && p) {
+      const text = p.index === "ready" ? "The index is ready; “Build index” adds what is new." :
+        p.index === "rebuild" ? "The index was built with another example search model; build it again for " + st.embedding_model + "." :
+        "No index yet: example replies are found by shared words.";
+      say("index-state", text + " Example search model: " + st.embedding_model + ".");
+      $("index-go").disabled = !!job;
+      $("index-rebuild").disabled = !!job || !p.index;
+    }
+    if (which === "remove" && p) {
+      say("rm-text", "Delete everything saved for " + p.label + " on this PC (messages, index, test results, note)? This " +
+          "cannot be undone. To keep a copy, export a pack first (the desktop window's File menu, or chatsim pack).");
+      say("rm-status", "");
+    }
+  }
+
+  async function doAsk() {
+    const q = $("ask-q").value.trim();
+    if (!q || asking) return;
+    asking = true;
+    $("ask-go").disabled = true;
+    $("ask-answer").textContent = ""; $("ask-parts").textContent = "";
+    say("ask-status", "Searching the chat; then " + st.chat_model + " writes the answer." +
+        (st.gpu ? "" : " If the model is not loaded yet, that takes about half a minute without an NVIDIA GPU."));
+    try {
+      await stream("/api/ask", {person: shown, question: q}, (item) => {
+        if (item.text !== undefined) $("ask-answer").textContent += item.text;
+        else if (item.error) throw new Error(item.error);
+        else if (item.done) {
+          $("ask-answer").textContent = item.answer;
+          $("ask-parts").textContent = item.parts.join("\n\n");
+          say("ask-status", (item.model ? "Answer by " + item.model + "; " : "") + item.note + ".");
+        }
+      });
+    } catch (e) { say("ask-status", e.message, true); }
+    finally { asking = false; $("ask-go").disabled = false; }
+  }
+
+  async function loadStats() {
+    $("stats-text").textContent = "Counting…";
+    try { $("stats-text").textContent = (await api("/api/stats", {person: shown})).text; }
+    catch (e) { $("stats-text").textContent = e.message; }
+  }
+
+  function countNote() {
+    const n = $("note-text").value.trim().length;
+    say("note-count", n + " / " + st.note_max + " characters", n > st.note_max);
+  }
+
+  async function loadNote() {
+    say("note-status", "");
+    try { $("note-text").value = (await api("/api/note", {person: shown})).note; countNote(); }
+    catch (e) { say("note-status", e.message, true); }
+  }
+
+  async function saveNote() {
+    try {
+      const r = await api("/api/note", {person: shown, text: $("note-text").value});
+      $("note-text").value = r.note;
+      countNote();
+      say("note-status", r.note ? "Saved. It goes into the prompts from the next reply on." : "Removed.");
+    } catch (e) { say("note-status", e.message, true); }
+  }
+
+  async function removePerson() {
+    const p = personOf(shown);
+    if (!p || !confirm("Delete everything saved for " + p.label + " on this PC? This cannot be undone.")) return;
+    try {
+      await api("/api/remove", {person: shown, confirm: shown});
+      $("dlg-person").close();
+      if (current === shown) endSession("Removed " + p.label + ". Choose a person on the left.");
+      await loadState();
+    } catch (e) { say("rm-status", e.message, true); }
+  }
+
+  // ------------------------------------------------------------ settings
+  let original = {};
+
+  async function openSettings() {
+    say("set-status", "");
+    const form = $("set-form");
+    form.replaceChildren(el("p", "small", "Reading the settings…"));
+    $("dlg-settings").showModal();
+    try {
+      const cfg = await api("/api/settings");
+      const rows = Object.fromEntries(cfg.rows.map((r) => [r.key, r]));
+      form.replaceChildren();
+      original = {};
+      for (const [title, keys] of cfg.groups) {
+        const set = el("fieldset");
+        set.append(el("legend", "", title));
+        for (const key of keys) set.append(settingRow(rows[key], cfg));
+        form.append(set);
+      }
+    } catch (e) { form.replaceChildren(); say("set-status", e.message, true); }
+  }
+
+  function settingRow(r, cfg) {
+    const row = el("div", "setting"), id = "set-" + r.key;
+    const label = el("label", "", r.label);
+    label.htmlFor = id;
+    let field;
+    if (r.key === "tier" || cfg.choices[r.key]) {        // fixed choices: a list ("" = automatic)
+      field = el("select");
+      const values = r.key === "tier" ? [""].concat(cfg.lists.tier) : cfg.choices[r.key];
+      for (const v of values) { const o = el("option", "", v || "automatic"); o.value = v; field.append(o); }
+    } else {
+      field = el("input");
+      field.type = "text";
+      if (cfg.lists[r.key]) {                            // installed models to choose from, or type a tag
+        const list = el("datalist");
+        list.id = id + "-list";
+        for (const v of cfg.lists[r.key]) { const o = el("option"); o.value = v; list.append(o); }
+        field.setAttribute("list", list.id);
+        row.append(list);
+      }
+    }
+    field.id = id;
+    field.dataset.key = r.key;
+    field.value = r.value;
+    original[r.key] = r.value;
+    row.append(label, field, el("div", "small", "automatic: " + r.automatic + " · " + r.help));
+    return row;
+  }
+
+  async function saveSettings() {
+    const changes = {};
+    document.querySelectorAll("#set-form [data-key]").forEach((f) => {
+      if (f.value.trim() !== original[f.dataset.key]) changes[f.dataset.key] = f.value.trim();
+    });
+    if (!Object.keys(changes).length) { $("dlg-settings").close(); return; }
+    try {
+      await api("/api/settings", {changes});
+      $("dlg-settings").close();
+      await loadState();
+      await reloadSession();
+    } catch (e) { say("set-status", e.message, true); }
+  }
+
+  // ------------------------------------------------------------ wiring
   send.addEventListener("click", sendTyped);
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendTyped(); }
@@ -334,6 +844,29 @@
       catch (e) { showError(e.message); }
     });
   }
+  document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+  $("open-import").addEventListener("click", openImport);
+  $("open-settings").addEventListener("click", openSettings);
+  $("imp-file").addEventListener("change", uploadFile);
+  $("imp-names-read").addEventListener("click", () => {
+    const names = [$("imp-name1").value.trim(), $("imp-name2").value.trim()];
+    if (imp.upload && names[0] && names[1]) { imp.names = names; readAgain(); }
+  });
+  $("imp-order-read").addEventListener("click", () => {
+    const r = document.querySelector("input[name=imp-order]:checked");
+    if (imp.upload && r) { imp.order = r.value; readAgain(); }
+  });
+  $("imp-group").addEventListener("change", meChanged);
+  $("imp-go").addEventListener("click", doImport);
+  document.querySelectorAll("#dlg-person .tabs button").forEach((b) => b.addEventListener("click", () => tab(b.dataset.tab)));
+  $("ask-go").addEventListener("click", doAsk);
+  $("ask-q").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); doAsk(); } });
+  $("note-text").addEventListener("input", countNote);
+  $("note-save").addEventListener("click", saveNote);
+  $("index-go").addEventListener("click", () => { $("dlg-person").close(); buildIndex(shown, false); });
+  $("index-rebuild").addEventListener("click", () => { $("dlg-person").close(); buildIndex(shown, true); });
+  $("rm-go").addEventListener("click", removePerson);
+  $("set-save").addEventListener("click", saveSettings);
   if (!token) {
     $("status").textContent = "Open the address that `chatsim ui` printed (it contains a key).";
     $("status").classList.add("bad");

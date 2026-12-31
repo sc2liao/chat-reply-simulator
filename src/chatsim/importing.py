@@ -9,7 +9,7 @@ import codecs
 import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from .clean import assign_seq, redact_messages, redaction_profile
 from .importers import IMPORTERS, ImporterError, detect, parser_id
@@ -22,6 +22,13 @@ from .store import KIND_GROUP, KIND_PERSON, StoreError, Vault, slugify
 SAME_CHAT_MIN_OVERLAP = 3
 SAME_CHAT_MIN_SHARE = 0.5
 
+# Plain names of the importers, for the window and the web page.
+FORMAT_NAMES = {"line_pc": "LINE (PC)", "line_phone": "LINE (phone)", "telegram_json": "Telegram",
+                "whatsapp_txt": "WhatsApp"}
+
+# An export: the path of the file, or its bytes (the web page sends the file itself, D27).
+Source = Union[Path, str, bytes]
+
 DATE_ORDER_MESSAGE = (
     "The dates in this file fit both day/month/year and month/day/year (every day in it is 12 or less), so the "
     "file cannot tell which one your phone uses. Add --date-order dmy if your phone writes 31/1/26 for 31 January, "
@@ -29,16 +36,20 @@ DATE_ORDER_MESSAGE = (
 )
 
 
-def read_export(path: Path) -> Tuple[str, bytes]:
-    """Read an export file as text (UTF-8 with or without BOM, or UTF-16 with BOM)."""
-    raw = Path(path).read_bytes()
+def read_export(path: Source) -> Tuple[str, bytes]:
+    """Read an export file (or its bytes) as text: UTF-8 with or without BOM, or UTF-16 with BOM."""
+    raw = bytes(path) if isinstance(path, (bytes, bytearray)) else Path(path).read_bytes()
+    return decode_export(raw), raw
+
+
+def decode_export(raw: bytes) -> str:
     if raw.startswith(b"PK\x03\x04"):
         raise ImporterError("This is a zip file. Unzip it first, then import the chat's text file (WhatsApp) "
                             "or result.json (Telegram) from inside it.")
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return raw.decode("utf-16"), raw
+        return raw.decode("utf-16")
     try:
-        return raw.decode("utf-8-sig"), raw
+        return raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ImporterError("The file is not UTF-8 text. Re-export it, or convert it to UTF-8 first.") from exc
 
@@ -93,11 +104,12 @@ class Sniff:
         return len(self.participants) > 2
 
 
-def sniff_file(path: Path, names: Optional[Sequence[str]] = None, date_order: Optional[str] = None) -> Sniff:
-    path = Path(path)
+def sniff_file(path: Source, names: Optional[Sequence[str]] = None, date_order: Optional[str] = None) -> Sniff:
+    """What an export holds (counts and names only); `path` may be the file's bytes."""
     text, raw = read_export(path)
+    file_name = "" if isinstance(path, (bytes, bytearray)) else Path(path).name
     line_count = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
-    s = Sniff(path.name, len(raw), line_count, {name: imp.sniff(text) for name, imp in IMPORTERS.items()})
+    s = Sniff(file_name, len(raw), line_count, {name: imp.sniff(text) for name, imp in IMPORTERS.items()})
     try:
         importer = detect(text)
     except ImporterError as exc:
@@ -168,7 +180,7 @@ class ImportPlan:
 
 def prepare_import(
     vault: Vault,
-    path: Path,
+    path: Source,
     me: str,
     person: Optional[str] = None,
     names: Optional[Sequence[str]] = None,
@@ -180,8 +192,8 @@ def prepare_import(
 ) -> ImportPlan:
     """Parse, check, redact and compare with the vault; raises ImporterError when the import must stop.
     `group`: save the file as a group chat (D37); its id comes from `person`, else from the file's header.
-    `date_order`: "dmy" or "mdy" for a file whose dates fit both (WhatsApp)."""
-    text, raw = read_export(Path(path))
+    `date_order`: "dmy" or "mdy" for a file whose dates fit both (WhatsApp). `path` may be the file's bytes."""
+    text, raw = read_export(path)
     importer = detect(text) if fmt == "auto" else IMPORTERS[fmt]
     result = importer.parse(text, names=[n for n in names] if names else None, date_order=date_order)
     for w in result.warnings:

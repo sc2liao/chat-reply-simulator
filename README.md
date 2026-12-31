@@ -71,6 +71,8 @@ export or import packs. Help > How to use explains each step.
 **Web page:** `chatsim.bat ui` opens a page on this PC only (address `http://127.0.0.1:...`). Choose a person and type as yourself: the page answers
 the way that person would, bubble by bubble, using their real past replies to similar messages as examples. "Suggest my reply" flips it: you type what
 they wrote and get a reply in your own style. "Another reply" tries again, "New conversation" starts over. Enter sends, Shift+Enter starts a new bubble.
+"Import a chat…" and "Settings…" are at the bottom left; ⋯ next to a person asks about the chat, shows its statistics, keeps your note about the
+person, builds the example index or removes the person. Model downloads and packs are in the window and the terminal.
 Keep the terminal window open while you use the page; Ctrl+C there stops it.
 
 **Terminal:** `chatsim.bat chat PERSON`. `/mode` switches to "suggest my reply", `/regen` gives another reply, `/clear` starts over,

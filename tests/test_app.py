@@ -5,7 +5,7 @@ from pathlib import Path
 
 import _path  # noqa: F401
 from chatsim import hw
-from chatsim.app import SETTING_LABELS, Core, MissingModelError
+from chatsim.app import SETTING_LABELS, Core, MissingModelError, person_label
 from chatsim.importers import ImporterError
 from chatsim.runtime import SetupError
 from chatsim.settings import SettingsError, load_overrides, set_value
@@ -73,8 +73,10 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.pid, slugify(OTHER))
         self.assertEqual(self.saved["added"], len(self.plan.messages))
         [p] = self.core.persons()
-        self.assertEqual((p["id"], p["name"], p["messages"], p["first"], p["index"]),
-                         (self.pid, OTHER, len(self.plan.messages), "2026-03-02", ""))
+        self.assertEqual((p["id"], p["name"], p["label"], p["messages"], p["first"], p["index"]),
+                         (self.pid, OTHER, OTHER, len(self.plan.messages), "2026-03-02", ""))
+        self.assertEqual((person_label("hua-2", OTHER), person_label("mary-ann", "Mary Ann"), person_label("x", "🙂")),
+                         (f"{OTHER} (hua-2)", "Mary Ann", "🙂 (x)"))
         again = self.core.prepare_import(self.export, ME)                 # the same file again
         self.assertFalse(again.another_chat)
         res = self.core.save_import(again)
@@ -209,6 +211,20 @@ class CoreTests(unittest.TestCase):
         self.assertIn("(tier m)", {r["key"]: r for r in self.core.settings_rows()}["chat_model"]["automatic"])
         with self.assertRaises(SettingsError):
             self.core.save_settings({"colour": "blue"})
+        with self.assertRaises(SettingsError) as cm:                        # a tier that is not in tiers.json
+            self.core.save_settings({"tier": "huge"})
+        self.assertIn("Hardware tier", str(cm.exception))
+        self.assertNotIn("tier", load_overrides(self.vault.root))
+
+    def test_import_from_bytes(self):
+        raw = self.export.read_bytes()                                      # what the web page sends
+        by_path, by_bytes = self.core.sniff(self.export), self.core.sniff(raw)
+        self.assertEqual((by_bytes.format, by_bytes.participants, by_bytes.file_name),
+                         (by_path.format, by_path.participants, ""))
+        plan = self.core.prepare_import(raw, ME)
+        self.assertEqual((plan.pid, len(plan.messages)), (self.pid, len(self.plan.messages)))
+        res = self.core.save_import(plan)                                   # the file saved in setUp, as bytes
+        self.assertEqual((res["added"], res["already_imported"]), (0, True))
 
     # ------------------------------------------------------------ starting Ollama
     def test_start_ollama(self):

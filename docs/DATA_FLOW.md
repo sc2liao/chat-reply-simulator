@@ -41,7 +41,8 @@ Two invented lines in the LINE PC format (a day line, then `time name text`):
 
 ## 2. Parsing (`chatsim import`, `importers/`)
 
-`importing.read_export` decodes the file (UTF-8 with or without BOM, or UTF-16; a zip file is refused with advice to unzip it).
+`importing.read_export` decodes the file (UTF-8 with or without BOM, or UTF-16; a zip file is refused with advice to unzip it). The window's
+Import chat… and the web page's Import a chat… run the same steps; the page sends the file's bytes, which stay in memory and are never saved.
 `importers.detect` asks every importer for a score
 (`sniff`) and takes the best one; `parse` returns a `ParseResult` (`importers/base.py`):
 
@@ -269,7 +270,7 @@ with the same checks as an import. Settings are never packed (they describe one 
 
 ## 12. Per-PC settings (`chatsim settings`, `settings.py`)
 
-`<vault>/settings.json`, written only by `chatsim settings KEY VALUE`, the window's Settings, or `setup --model`:
+`<vault>/settings.json`, written only by `chatsim settings KEY VALUE`, the Settings of the window or the web page, or `setup --model`:
 
 ```json
 {"chat_model": "qwen3:8b", "examples": 6, "cpu_threads": 4, "keep_alive": "10m", "preload": true, "time_in_prompt": true}

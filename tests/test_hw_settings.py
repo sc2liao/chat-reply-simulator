@@ -8,7 +8,7 @@ from unittest import mock
 import _path  # noqa: F401
 from chatsim import hw
 from chatsim.settings import (DEFAULTS, SettingsError, load_overrides, load_settings, ollama_keep_alive, parse_value,
-                              set_value)
+                              set_value, set_values)
 
 TIERS = hw.load_tiers()
 
@@ -116,6 +116,18 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(load_settings(self.root)["ollama_url"], "http://192.168.1.20:11434")
         with self.assertRaises(SettingsError):                       # cannot withdraw the OK while it is used
             set_value(self.root, "allow_remote_ollama", "false")
+
+    def test_several_settings_in_one_write(self):
+        # The OK and the address change together, in either order (the window and the web page save a form).
+        set_values(self.root, {"ollama_url": "http://192.168.1.20:11434", "allow_remote_ollama": "true"})
+        self.assertEqual(load_settings(self.root)["ollama_url"], "http://192.168.1.20:11434")
+        set_values(self.root, {"allow_remote_ollama": None, "ollama_url": None})
+        self.assertEqual(load_overrides(self.root), {})
+        with self.assertRaises(SettingsError):                       # one wrong value: nothing is written
+            set_values(self.root, {"temperature": "0.5", "ollama_url": "http://192.168.1.20:11434"})
+        with self.assertRaises(SettingsError):
+            set_values(self.root, {"temperature": "0.5", "colour": "blue"})
+        self.assertEqual(load_overrides(self.root), {})
 
     def test_broken_file(self):
         self.root.mkdir(parents=True)

@@ -1,7 +1,7 @@
 # DESIGN
 
-Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`), P7 (local web page, desktop window with
-model management), P8-1 (LINE phone importer), P8-3 (Telegram and WhatsApp importers, section 19), P8-4 (group chats, section 18)
+Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`), P7 (local web page with import, settings and the
+person tools; desktop window with model management), P8-1 (LINE phone importer), P8-3 (Telegram and WhatsApp importers, section 19), P8-4 (group chats, section 18)
 and P8-5 (ask the chat, section 20) are implemented and tested.
 P5 (fine-tuning; toolchain and recipe in `docs/TRAINING.md`) is design only; the rest of P8 is described in `docs/ROADMAP.md`.
 How data moves from an export to a reply, with every file's format: `docs/DATA_FLOW.md`. Keep this file true. When a decision changes, edit it here and add a line to the decision log in `AGENTS.md`.
@@ -372,16 +372,37 @@ When a step fails because a security program blocked it, setup says to stop and 
 `--port N` picks the port (default: any free port). Ctrl+C in the terminal stops it. The page shows the saved people, the chat model, tier, CPU/GPU and Ollama status,
 a mode switch ("Simulate them" / "Suggest my reply"), "Another reply" (`/regen`), "New conversation" (`/clear`) and an optional speed line per reply.
 Enter sends; Shift+Enter starts a new bubble; while a Chinese input method is composing, Enter belongs to the input method.
+Since D43 the page also does what the desktop window does, except models and packs: **Import a chat…** (the window's three steps: the file, which name
+is you, the id; it asks for both full names or for the date order when the file needs them, and before it adds a different chat to a saved person, D20),
+**Settings…** (the window's fields in two groups), and **⋯** next to a person: Ask about the chat (D42), Statistics, Note (D40), Example index (build or
+rebuild; the progress shows in the left column) and Remove. Model downloads and packs stay in the window and the terminal.
 
-* **Server**: Python's `http.server` (no package), one thread per request. A conversation is a `simulate.Conversation`, the same class `chat` uses.
-  Up to 20 conversations are kept in memory (the oldest is dropped); nothing is written to disk.
-* **API** (JSON): `GET /api/state`; `POST /api/session` (person, mode), `/api/mode`, `/api/clear`; `POST /api/send` and `/api/regen` stream the reply
-  as one JSON object per line (`{"bubble": ...}` per bubble, then `{"done": ...}` with the speed numbers, or `{"error": ...}`).
+* **Server**: Python's `http.server` (no package), one thread per request. The work is done by `app.Core`, the code of the desktop window (D32):
+  a conversation is a `simulate.Conversation` (the class `chat` uses), an import goes through `importing.prepare_import`/`save_import`, settings through
+  `Core.save_settings`. Up to 20 conversations are kept in memory (the oldest is dropped). Only what the owner saves is written: an import, the index,
+  a note, settings, or a removal.
+* **Import**: the page sends the export file's bytes (`POST /api/import/upload`, at most 200 MB; the page checks the size first). The server keeps at
+  most two such files in memory, under a random id, until they are saved, and never writes them to disk: like `chatsim import`, only the redacted
+  messages are saved (D6). `importing.read_export`, `sniff_file` and `prepare_import` take a path or bytes.
+* **One job at a time**: only one import, index build or removal runs at a time; a second one is refused as busy until the first has finished. The index
+  build streams its progress; closing the page stops it and keeps what was embedded (D39), so the next build goes on from there. The page asks before
+  it closes during a build.
+* **After a change** (settings, an import into the open person, a new index) the page asks the server to rebuild the open conversation (`/api/reload`):
+  new settings, messages and index, with what was said kept (`Core.rebuild_conversation`); the model loads again in the background (D38).
+* **API** (JSON): `GET /api/state`, `GET /api/settings`; `POST /api/session` (person, mode, member), `/api/mode`, `/api/clear`, `/api/reload`;
+  `/api/import/upload` (the file's bytes), `/api/import/read` (the file again, with both full names or the date order), `/api/import/save`;
+  `/api/stats`, `/api/note` (without `text` it reads the note), `/api/remove` (the person, and the same id again as `confirm`),
+  `/api/settings` (`{"changes": {key: text}}`, '' = automatic). `/api/send`, `/api/regen`, `/api/ask` and `/api/index` stream one JSON object per line:
+  pieces (`{"bubble"}`, `{"text"}` or `{"progress": [done, total]}`), then `{"done": ...}` or `{"error": ...}`. An unexpected error is shown on the page
+  ("Something went wrong (type): ..."), not printed in the terminal.
 * **Safety**: the address that is opened carries a random token after `#`; the page keeps it in the tab's session storage and removes it from the
   address bar. Every API call must send it (compared in constant time); requests whose Host is not `127.0.0.1:PORT`/`localhost:PORT` (DNS rebinding)
-  or whose Origin is another site are refused. Bodies are limited to 64 KB, a message to 4,000 characters. The page loads nothing from the internet and
-  runs under a strict Content-Security-Policy (only its own script, with a random nonce per start); chat text is inserted with `textContent`, never as HTML.
-  The terminal prints only the address; requests are not logged.
+  or whose Origin is another site are refused. Bodies are limited to 64 KB (an export file to 200 MB, read only after these checks), a message or a
+  question to 4,000 characters. The page loads nothing from the internet and runs under a strict Content-Security-Policy (only its own script, with a
+  random nonce per start, and no inline event handlers); chat text is inserted with `textContent`, never as HTML. The terminal prints only the address;
+  requests are not logged.
+* **Two saved chats with the same name** (for example a LINE PC and a LINE phone export saved as two people, D36): the list, the dialogs and the window
+  show the id in brackets when it is not made from the name (`app.person_label`), so the right one is removed.
 
 ## 16. Desktop window and changing models (`chatsim gui`, `gui.py`, `app.py`, `catalog.py`)
 

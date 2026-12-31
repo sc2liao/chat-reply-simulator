@@ -40,7 +40,7 @@ Then choose the member to simulate in the box next to the title, or `chatsim.bat
 lists the numbers).
 
 **Can I ask questions about a chat?**
-Yes: Person > Ask about this chat… in the window, or `chatsim.bat ask PERSON "我們什麼時候去台南？"`. The answer comes only from the
+Yes: Person > Ask about this chat… in the window, ⋯ > Ask about the chat on the web page, or `chatsim.bat ask PERSON "我們什麼時候去台南？"`. The answer comes only from the
 parts of the chat that match the question, and you see those parts with their dates, so you can check it. Build the index first for
 better matches (questions worded differently from the chat); without it chatsim looks for shared words. A short, concrete question
 works best (a place, a name, an event). It shows chat text, like the chat itself, and saves nothing.
@@ -67,7 +67,7 @@ Ollama does not re-read them), and a longer "Keep the model in memory" (`keep_al
 "CPU threads" (Settings).
 
 **Building the index takes very long. Can I stop it?**
-Yes. Close the window (it asks first) or press Ctrl+C in the terminal: every finished batch is already saved. Build index (or
+Yes. Close the window or the web page (both ask first) or press Ctrl+C in the terminal: every finished batch is already saved. Build index (or
 `chatsim index PERSON`) goes on where it stopped. The newest replies of the person are indexed first, so even a part-built index helps.
 Without an NVIDIA GPU expect about 5-9 past conversations per second: 20,000 of them take about an hour. The window waits with chatting
 until the build is done or stopped; `chatsim chat PERSON` in a second terminal works meanwhile, with the part that is already indexed.
@@ -91,7 +91,8 @@ File > Import a person pack… (`chatsim unpack FILE`) on the other PC. The pack
 in a company cloud folder (OneDrive, SharePoint).
 
 **How do I delete a person, or remove chatsim?**
-A person: select it and click Remove… (`chatsim remove PERSON --yes`). chatsim: `uninstall.bat` removes chatsim's models and `.venv`
+A person: select it and click Remove… (on the web page: ⋯ > Remove; in the terminal: `chatsim remove PERSON --yes`). Two people with the
+same name show their id in brackets, so you can tell which one you remove. chatsim: `uninstall.bat` removes chatsim's models and `.venv`
 and asks before each step; your saved people stay unless you add `--data`. Ollama stays unless you add `--ollama`.
 
 **An import stops. What do the messages mean?**
@@ -153,8 +154,15 @@ The warm-up never raises and never blocks the caller (the window's main thread).
 `runtime.make_simulator` takes the setting.
 
 **How do I add a setting?**
-`settings.SPEC` (default, type, help text; `settings.DEFAULTS` follows from it); if the window should show it, `app.SETTING_LABELS`;
+`settings.SPEC` (default, type, help text; `settings.DEFAULTS` follows from it); for the window and the web page, `app.SETTING_LABELS`
+(the label), `app.SETTING_GROUPS` (its group; otherwise it shows in the last one) and `app.SETTING_CHOICES` (when it has fixed values);
 document it in DESIGN section 2 (Settings). Settings are per PC and never packed.
+
+**How does the web page work in the code? How do I add something to it?**
+`webui.py` only checks each request (Host, Origin, the token, the size) and calls `app.Core`, the same code the desktop window uses; the page is
+one file, `ui/index.html`, whose script puts text on the page with `textContent` only and attaches its handlers in the script (the
+Content-Security-Policy allows no inline handlers). Add a feature to `Core` first (tested in `tests/test_app.py`), then to `gui.py` and to the
+page: an endpoint in `WebUI._handler` and a test in `tests/test_webui.py` against the stub Ollama. DESIGN section 15 lists the endpoints.
 
 **How do group chats work in the code?**
 `dataset.Person` has `is_group`, `members`, `choose(member)`, and speaker keys (`key_of`: `me`, `them`, `m<N>`). Prompts, the index and

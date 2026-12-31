@@ -23,9 +23,10 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from . import __version__
-from .app import Core, MissingModelError, disk_free_gb
+from .app import SETTING_CHOICES, SETTING_GROUPS, Core, MissingModelError, disk_free_gb
 from .catalog import ModelEntry
 from .importers import ImporterError
+from .importing import FORMAT_NAMES
 from .llm import OllamaError, same_model
 from .pack import MIN_PASSPHRASE, PackError
 from .runtime import SetupError, uses_index
@@ -43,8 +44,6 @@ ERROR_COLOR = "#B42318"
 FONT_FAMILIES = ("Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC",
                  "Source Han Sans TC", "PingFang TC", "Segoe UI")
 SEARCH_TEXT = {"ready": "by meaning", "rebuild": "rebuild", "": "by words"}
-FORMAT_NAMES = {"line_pc": "LINE (PC)", "line_phone": "LINE (phone)", "telegram_json": "Telegram",
-                "whatsapp_txt": "WhatsApp"}
 
 # Tk objects must be freed by the main thread. A background thread that finishes after the window closed could
 # otherwise drop the last reference to the window and Python would stop with "Tcl_AsyncDelete". So the window
@@ -675,7 +674,7 @@ class App:
         keep = select or self.selected_pid()
         self.people.delete(*self.people.get_children())
         for p in self.persons:
-            self.people.insert("", "end", iid=p["id"], text=p["name"] + (" (group)" if p.get("group") else ""),
+            self.people.insert("", "end", iid=p["id"], text=p["label"] + (" (group)" if p.get("group") else ""),
                                values=(f"{p['messages']:,}", SEARCH_TEXT.get(p["index"], "")))
         if keep and self.people.exists(keep):
             self.people.selection_set(keep)
@@ -807,7 +806,7 @@ class App:
         pid = self.selected_pid()
         if self.core is None or pid is None or self.busy:
             return
-        name = next((p["name"] for p in self.persons if p["id"] == pid), pid)
+        name = next((p["label"] for p in self.persons if p["id"] == pid), pid)
         if not messagebox.askyesno(
                 "Remove person", f"Delete everything saved for {name} on this PC (messages, index, test results)?\n\n"
                 "This cannot be undone. To keep a copy, export a pack first (File menu).", icon="warning", parent=self.root):
@@ -1599,7 +1598,7 @@ class NoteDialog(tk.Toplevel):
         super().__init__(app.root)
         self.app, self.pid = app, pid
         px = app.px
-        name = next((p["name"] for p in app.persons if p["id"] == pid), pid)
+        name = next((p["label"] for p in app.persons if p["id"] == pid), pid)
         self.title(f"Note about {name}")
         self.transient(app.root)
         body = ttk.Frame(self, padding=px(14))
@@ -1645,7 +1644,7 @@ class AskDialog(tk.Toplevel):
         self.busy = False
         self.answered: Any = None
         px = app.px
-        name = next((p["name"] for p in app.persons if p["id"] == pid), pid)
+        name = next((p["label"] for p in app.persons if p["id"] == pid), pid)
         self.title(f"Ask about the chat with {name}")
         self.transient(app.root)
         self.geometry(f"{px(720)}x{px(560)}")
@@ -1738,7 +1737,7 @@ class StatsDialog(tk.Toplevel):
         super().__init__(app.root)
         self.app, self.pid = app, pid
         px = app.px
-        name = next((p["name"] for p in app.persons if p["id"] == pid), pid)
+        name = next((p["label"] for p in app.persons if p["id"] == pid), pid)
         self.title(f"Statistics: {name}")
         self.transient(app.root)
         body = ttk.Frame(self, padding=px(14))
@@ -1763,12 +1762,8 @@ class StatsDialog(tk.Toplevel):
 class SettingsDialog(tk.Toplevel):
     """This PC's settings with plain labels, on two tabs; an empty field means automatic."""
 
-    CHOICES = {"examples_refresh": ["", "auto", "turn", "start"], "allow_remote_ollama": ["", "false", "true"],
-               "preload": ["", "true", "false"], "time_in_prompt": ["", "true", "false"]}
-    TABS = (("Replies", ("chat_model", "examples", "examples_refresh", "temperature", "max_reply_tokens", "live_turns",
-                         "time_in_prompt")),
-            ("This PC and Ollama", ("cpu_threads", "keep_alive", "preload", "embedding_model", "tier", "ollama_url",
-                                    "allow_remote_ollama", "timeout_s")))
+    CHOICES = SETTING_CHOICES           # shared with the web page (app.py)
+    TABS = SETTING_GROUPS
 
     def __init__(self, app: App):
         super().__init__(app.root)

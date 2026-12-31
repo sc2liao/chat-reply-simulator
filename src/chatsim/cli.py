@@ -464,9 +464,10 @@ def cmd_unpack(args: argparse.Namespace) -> int:
 def cmd_ui(args: argparse.Namespace) -> int:
     """The local web page. The page shows chat text (for the owner); this console shows only the address."""
     import webbrowser
+    from .app import Core
     from .webui import WebUI
     vault = Vault(args.vault)
-    ui = WebUI(vault, resolve(vault, model=args.model, examples=args.examples), retrieval=args.retrieval, port=args.port)
+    ui = WebUI(Core(vault, model=args.model, examples=args.examples, retrieval=args.retrieval), port=args.port)
     print(f"chatsim ui is running at {ui.url}")
     print("Keep this window open while you use the page; Ctrl+C stops it. Only this PC can open the page, "
           "and nothing is sent to anyone.", flush=True)

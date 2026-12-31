@@ -10,7 +10,7 @@ import platform
 import shutil
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import urlparse
 
 from . import hw, pack
@@ -23,11 +23,11 @@ from .index import FILE_NAME as INDEX_FILE
 from .llm import OllamaError, same_model
 from .prompts import labels
 from .runtime import QUERY_TURNS, Runtime, SetupError, index_for, make_simulator, resolve
-from .settings import LOCAL_HOSTS, SPEC, SettingsError, load_overrides, parse_value, set_value
+from .settings import LOCAL_HOSTS, SPEC, SettingsError, load_overrides, parse_value, set_value, set_values
 from .setup_pc import BLOCKED_HINT, System, find_ollama, ollama_start_command
 from .simulate import Conversation
 from .stats import compute_stats, format_stats
-from .store import Vault
+from .store import StoreError, Vault, slugify
 
 # Settings in the order the window shows them, with a plain label each.
 SETTING_LABELS = (
@@ -47,6 +47,15 @@ SETTING_LABELS = (
     ("allow_remote_ollama", "Allow Ollama on another machine"),
     ("timeout_s", "Wait for Ollama (seconds)"),
 )
+# The settings in two groups (the window's tabs, the web page's sections), and the fixed choices of some of them.
+SETTING_GROUPS = (
+    ("Replies", ("chat_model", "examples", "examples_refresh", "temperature", "max_reply_tokens", "live_turns",
+                 "time_in_prompt")),
+    ("This PC and Ollama", ("cpu_threads", "keep_alive", "preload", "embedding_model", "tier", "ollama_url",
+                            "allow_remote_ollama", "timeout_s")),
+)
+SETTING_CHOICES = {"examples_refresh": ["", "auto", "turn", "start"], "allow_remote_ollama": ["", "false", "true"],
+                   "preload": ["", "true", "false"], "time_in_prompt": ["", "true", "false"]}
 
 
 class MissingModelError(OllamaError):
@@ -90,7 +99,8 @@ class Core:
             pid = meta.get("id", "")
             group = meta.get("kind") == "group"
             me = meta.get("me_name")
-            out.append({"id": pid, "name": meta.get("display_name") or pid,
+            name = meta.get("display_name") or pid
+            out.append({"id": pid, "name": name, "label": person_label(pid, name),
                         "messages": (meta.get("counts") or {}).get("total", 0),
                         "first": str(meta.get("first_ts") or "")[:10], "last": str(meta.get("last_ts") or "")[:10],
                         "index": self.index_state(pid), "group": group,
@@ -237,13 +247,15 @@ class Core:
             numbers = compute_stats(person.messages, person.me, person.other)
         return who + "\n\n" + format_stats(numbers)
 
-    def sniff(self, path: Path, names: Optional[Sequence[str]] = None, date_order: Optional[str] = None) -> Sniff:
-        return sniff_file(Path(path), names=names, date_order=date_order)
+    def sniff(self, path: Union[Path, bytes], names: Optional[Sequence[str]] = None,
+              date_order: Optional[str] = None) -> Sniff:
+        """What an export holds (counts and names); `path` may be the file's bytes (the web page sends them)."""
+        return sniff_file(path, names=names, date_order=date_order)
 
-    def prepare_import(self, path: Path, me: str, person: Optional[str] = None,
+    def prepare_import(self, path: Union[Path, bytes], me: str, person: Optional[str] = None,
                        names: Optional[Sequence[str]] = None, redact: str = "standard",
                        group: bool = False, date_order: Optional[str] = None) -> ImportPlan:
-        return prepare_import(self.vault, Path(path), me, person=person, names=names, redact=redact, group=group,
+        return prepare_import(self.vault, path, me, person=person, names=names, redact=redact, group=group,
                               date_order=date_order)
 
     def save_import(self, plan: ImportPlan) -> Dict[str, Any]:
@@ -284,7 +296,7 @@ class Core:
         return rows
 
     def save_settings(self, changes: Dict[str, str]) -> List[str]:
-        """Save the changed settings ('' = back to automatic). All are checked before any is written.
+        """Save the changed settings ('' = back to automatic), all in one write after every value was checked.
         Returns the changed keys. Raises SettingsError naming the first wrong value."""
         for key, raw in changes.items():
             if key not in SPEC:
@@ -292,10 +304,11 @@ class Core:
             if raw.strip():
                 try:
                     parse_value(key, raw.strip())
-                except SettingsError as exc:
+                    if key == "tier":           # a tier that is not in config/tiers.json would stop every command
+                        hw.choose_tier(self.hardware, self.tiers, raw.strip())
+                except (SettingsError, ValueError) as exc:
                     raise SettingsError(f"{dict(SETTING_LABELS).get(key, key)}: {exc}") from None
-        for key, raw in changes.items():
-            set_value(self.vault.root, key, raw.strip() or None)
+        set_values(self.vault.root, {key: raw.strip() or None for key, raw in changes.items()})
         if "chat_model" in changes:
             self.model_override = None          # a saved choice replaces the one made in the window
         if "examples" in changes:
@@ -313,6 +326,16 @@ class Core:
 
     def data_folder(self) -> Path:
         return self.vault.root
+
+
+def person_label(pid: str, name: str) -> str:
+    """The name, with the id in brackets when the id is not simply made from the name: two saved chats with the same
+    name (a LINE PC and a LINE phone export, D36) can then be told apart, also when one of them is removed."""
+    try:
+        same = slugify(name) == pid
+    except StoreError:
+        same = False
+    return name if same else f"{name} ({pid})"
 
 
 def _text(value: Any) -> str:

@@ -155,13 +155,20 @@ def check_ollama_url(url: str, allow_remote: bool) -> str:
 
 def set_value(vault_root: Path, key: str, raw: Optional[str]) -> Dict[str, Any]:
     """Save one override (raw None removes it, back to the default). Returns the new overrides."""
+    return set_values(vault_root, {key: raw})
+
+
+def set_values(vault_root: Path, changes: Dict[str, Optional[str]]) -> Dict[str, Any]:
+    """Save several overrides in one write (None removes one). Every value is checked first, and the Ollama address
+    with the new allow_remote_ollama, so the two can change together; on an error nothing is written."""
     overrides = load_overrides(vault_root)
-    if raw is None:
+    for key, raw in changes.items():
         if key not in SPEC:
             raise SettingsError(f"Unknown setting '{key}'. Known: {', '.join(SPEC)}")
-        overrides.pop(key, None)
-    else:
-        overrides[key] = parse_value(key, raw)
+        if raw is None:
+            overrides.pop(key, None)
+        else:
+            overrides[key] = parse_value(key, raw)
     merged = dict(DEFAULTS)
     merged.update(overrides)
     check_ollama_url(merged["ollama_url"], bool(merged["allow_remote_ollama"]))

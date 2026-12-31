@@ -333,7 +333,7 @@ class GroupRuntimeTests(GroupBase):
         res = core.build_index("weekend")
         self.assertGreater(res["items"], 0)
         from chatsim.webui import WebUI
-        ui = WebUI(self.vault, resolve(self.vault))
+        ui = WebUI(core)
         self.addCleanup(ui.server.server_close)
         [state] = ui.state()["persons"]
         self.assertEqual((state["group"], len(state["members"])), (True, 3))

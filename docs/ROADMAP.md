@@ -142,11 +142,13 @@ Acceptance: UI calls only the core API (no logic in the UI); nothing is sent any
 
 Delivered (2026-12-31, DESIGN section 15): person list (messages, period, index yes/no), chat window with streamed bubbles and a typing indicator,
 mode switch, "Another reply", "New conversation", status (model, tier, CPU/GPU, Ollama), optional speed line. Tests use the stub Ollama.
-Still in the terminal only for the page: the import wizard (`chatsim import`), settings (`chatsim settings`) and deleting a person (`chatsim remove`); the desktop window has them.
+Added 2027-01-01 (D43): the import wizard, settings, deleting a person, and the person tools (ask, statistics, note, example index), through `app.Core` like the window.
+Model downloads and packs stay in the desktop window and the terminal.
 
 | Task | What |
 |---|---|
 | P7-2 | Desktop window (D32, DESIGN section 16): `chatsim gui`, double-click `chatsim-gui.bat`. People, import wizard, example index, chat with streamed bubbles, settings, packs, help. Logic in `app.Core` (no window code). **DONE (2027-01-01).** |
+| P7-4 | The web page does what the window does except models and packs (D43, DESIGN section 15): import, settings, remove, ask, statistics, note, example index. **DONE (2027-01-01).** |
 | P7-3 | Change the model while the program runs (D34): Model box, Models dialog (size, fits this PC, measured speed, note; use, make default, download, remove, free memory), `/model`, `/models`, `/examples` in `chat`. **DONE (2027-01-01).** |
 
 Acceptance (P7-2, P7-3): every feature works with the stub Ollama in tests (`tests/test_app.py`, `tests/test_gui.py`); a switch changes the model of the next request and keeps the conversation;
