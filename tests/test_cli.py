@@ -7,6 +7,7 @@ from pathlib import Path
 
 import _path  # noqa: F401
 from chatsim.cli import main
+from chatsim.importers import IMPORTERS, parser_id
 from chatsim.store import Vault
 from samples import ME, OTHER, SAMPLE_LINE_PC
 
@@ -137,6 +138,36 @@ class CliTests(unittest.TestCase):
         code, out, _ = run("import", bom, "--me", ME, "--vault", self.vault)
         self.assertEqual(code, 0)
         self.assertIn("kept: 11", out)
+
+    def test_name_with_a_space_stops_the_import_until_names_are_given(self):
+        lines = ["2026.01.05 Monday"]
+        for i in range(6):
+            lines += [f"09:{i:02d} {ME} 問題{i}", f"09:{i:02d} Mary Ann 回答{i}"]
+        export = self.dir / "space.txt"
+        export.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        code, out, _ = run("sniff", export)                 # sniff still reports, with a warning
+        self.assertEqual(code, 0)
+        self.assertIn("warning:", out)
+
+        code, _, err = run("import", export, "--me", ME, "--vault", self.vault)
+        self.assertEqual(code, 2)
+        self.assertIn("--names", err)
+        self.assertFalse(self.vault.exists())
+
+        code, out, _ = run("import", export, "--me", ME, "--names", f"{ME},Mary Ann", "--vault", self.vault)
+        self.assertEqual(code, 0)
+        self.assertIn("person id: mary-ann", out)
+        theirs = [m.text for m in Vault(self.vault).load_messages("mary-ann") if m.sender == "Mary Ann"]
+        self.assertEqual(len(theirs), 6)
+        self.assertFalse(any(t.startswith("Ann") for t in theirs))
+
+    def test_parser_version_is_saved(self):
+        self.do_import()
+        meta = Vault(self.vault).load_meta(OTHER)
+        expected = parser_id(IMPORTERS["line_pc"])
+        self.assertEqual(meta["parser"], expected)
+        self.assertEqual(meta["imports"][0]["parser"], expected)
 
     def test_person_id_override(self):
         code, out, _ = self.do_import("--person", "Best Friend")

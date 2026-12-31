@@ -20,6 +20,10 @@ class SniffTests(unittest.TestCase):
         text = "2026.01.05 Monday\n09:00\t小明\t早安\n09:01\t小華\t早\n"
         self.assertEqual(self.imp.sniff(text), 0.0)
 
+    def test_dates_without_their_weekday_are_not_day_lines(self):
+        text = "2026.01.05\n09:00 小明 早\n2026.01.06 台北\n09:01 小華 早安\n"
+        self.assertEqual(self.imp.sniff(text), 0.0)
+
     def test_detect(self):
         self.assertEqual(detect(SAMPLE_LINE_PC).name, "line_pc")
         with self.assertRaises(ImporterError):
@@ -78,16 +82,28 @@ class ParseTests(unittest.TestCase):
 class EdgeCaseTests(unittest.TestCase):
     def test_name_with_space_warns_and_can_be_fixed(self):
         lines = ["2026.01.05 Monday"]
-        for i in range(6):
+        for i, word in enumerate(("hi", "ok", "sure", "yes", "no", "fine")):
             lines.append(f"09:0{i} Mary Ann hello {i}")
-            lines.append(f"09:0{i} Bob hi {i}")
+            lines.append(f"09:0{i} Bob {word} {i}")
         text = "\n".join(lines) + "\n"
         auto = LinePcImporter().parse(text)
         self.assertEqual(auto.participants, ["Mary", "Bob"])
         self.assertTrue(any("'Mary'" in w for w in auto.warnings))
+        self.assertEqual(auto.uncertain_names, ["Mary"])
         fixed = LinePcImporter().parse(text, names=["Mary Ann", "Bob"])
         self.assertEqual(fixed.participants, ["Mary Ann", "Bob"])
         self.assertEqual(fixed.messages[0].text, "hello 0")
+        self.assertEqual(fixed.uncertain_names, [])
+
+    def test_same_first_word_every_time_is_also_flagged(self):
+        # Accepted false alarm: someone who starts every message with the same word looks like
+        # a cut name. Passing the names (--names) removes the doubt.
+        lines = ["2026.01.05 Monday"]
+        for i in range(6):
+            lines += [f"09:0{i} {ME} 好 {i}", f"09:0{i} {OTHER} 早{i}"]
+        text = "\n".join(lines) + "\n"
+        self.assertEqual(LinePcImporter().parse(text).uncertain_names, [ME])
+        self.assertEqual(LinePcImporter().parse(text, names=[ME, OTHER]).uncertain_names, [])
 
     def test_time_like_line_inside_a_message_is_kept_with_a_warning(self):
         text = "2026.01.05 Monday\n09:00 小明 約幾點\n10:30 在車站\n09:01 小華 好\n"
@@ -120,6 +136,38 @@ class EdgeCaseTests(unittest.TestCase):
         text = "2026.01.05 Monday\n09:00 小明 看\n2026.13.45\n25:99 不是時間\n09:01 小華 好\n"
         res = LinePcImporter().parse(text, names=[ME, OTHER])
         self.assertEqual(res.messages[0].text, "看\n2026.13.45\n25:99 不是時間")
+
+
+class DayLineTests(unittest.TestCase):
+    """A day line is a date plus the English weekday of that date; other dates are message text."""
+
+    def test_date_lines_inside_a_message_stay_text_and_keep_the_day(self):
+        text = (
+            "2026.01.05 Monday\n"
+            "09:00 小明 行程\n"
+            "2026.12.30 台北\n"          # Chinese has no spaces: "date + one word"
+            "2026.12.31\n"               # a bare date
+            "09:05 小華 好\n"
+            "2026.01.06 Tuesday\n"
+            "10:00 小明 早\n"
+        )
+        res = LinePcImporter().parse(text, names=[ME, OTHER])
+        self.assertEqual([m.text for m in res.messages], ["行程\n2026.12.30 台北\n2026.12.31", "好", "早"])
+        self.assertEqual([m.ts for m in res.messages], ["2026-01-05T09:00", "2026-01-05T09:05", "2026-01-06T10:00"])
+        self.assertEqual(len(res.warnings), 1)
+        self.assertIn("2 line(s)", res.warnings[0])
+
+    def test_a_wrong_weekday_is_message_text(self):
+        text = "2026.01.05 Monday\n09:00 小明 看\n2026.01.07 Monday\n09:05 小華 好\n"   # the 7th is a Wednesday
+        res = LinePcImporter().parse(text, names=[ME, OTHER])
+        self.assertEqual(res.messages[0].text, "看\n2026.01.07 Monday")
+        self.assertEqual(res.messages[1].ts, "2026-01-05T09:05")
+
+    def test_short_weekday_names_in_any_case(self):
+        text = "2026.01.05 mon\n09:00 小明 早\n2026.01.06 TUE\n09:01 小華 早安\n"
+        res = LinePcImporter().parse(text, names=[ME, OTHER])
+        self.assertEqual([m.ts for m in res.messages], ["2026-01-05T09:00", "2026-01-06T09:01"])
+        self.assertEqual(res.warnings, [])
 
 
 if __name__ == "__main__":

@@ -29,4 +29,9 @@ def detect(text: str) -> Importer:
     return best
 
 
-__all__ = ["IMPORTERS", "Importer", "ImporterError", "ParseResult", "detect"]
+def parser_id(importer: Importer) -> str:
+    """Name and version of a parser, e.g. "line_pc-v2" (saved in person.json as `parser`)."""
+    return f"{importer.name}-v{importer.version}"
+
+
+__all__ = ["IMPORTERS", "Importer", "ImporterError", "ParseResult", "detect", "parser_id"]

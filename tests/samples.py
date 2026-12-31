@@ -1,7 +1,7 @@
 """Synthetic chat samples.
 
 Everything here is invented. NEVER paste real chat content (names, quotes,
-numbers) into tests, docs or fixtures - see AGENTS.md, rule P1.
+numbers) into tests, docs or fixtures - see AGENTS.md, rule 1.
 """
 
 ME = "小明"

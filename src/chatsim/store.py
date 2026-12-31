@@ -22,7 +22,7 @@ from .models import Message
 
 SCHEMA_VERSION = 1
 _RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
-_ID_RE = re.compile(r"^[\w\-]{1,64}$")
+_ID_RE = re.compile(r"[\w\-]{1,64}")   # used with fullmatch: "$" would also accept a final "\n"
 
 
 class StoreError(Exception):
@@ -56,7 +56,7 @@ def slugify(raw: str) -> str:
 
 
 def validate_person_id(pid: str) -> str:
-    if not isinstance(pid, str) or not _ID_RE.match(pid) or pid.lower() in _RESERVED:
+    if not isinstance(pid, str) or not _ID_RE.fullmatch(pid) or pid.lower() in _RESERVED:
         raise StoreError(f"Invalid person id {pid!r}: use letters, digits, '-' or '_' (max 64 characters).")
     return pid
 
@@ -144,14 +144,17 @@ class Vault:
         messages: Sequence[Message],
         import_info: Optional[Dict[str, Any]] = None,
         redaction_profile: Optional[str] = None,
+        parser: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Merge `messages` into person `pid` (created if new).
 
         Messages already stored (same ts/sender/text/seq) are skipped, so importing
-        an overlapping or identical export is safe. Stored text is part of that key,
-        so every import of one person must use the same `redaction_profile`
-        (see clean.redaction_profile); a mismatch is refused. Returns
-        {"added", "duplicates", "total", "already_imported", "meta"}.
+        an overlapping or identical export is safe. That key comes from the parser
+        and the redaction, so every import of one person must use the same
+        `redaction_profile` (see clean.redaction_profile) and the same `parser`
+        (see importers.parser_id); a mismatch is refused. A person saved without a
+        parser (by chatsim before parser versions were recorded) is refused too.
+        Returns {"added", "duplicates", "total", "already_imported", "meta"}.
         """
         pdir = self.person_dir(pid)
         meta_path = pdir / "person.json"
@@ -175,6 +178,14 @@ class Vault:
                     f"'{pid}' was saved with redaction '{saved_profile}', but this import uses '{redaction_profile}'. "
                     "Mixing them would create duplicate messages. Remove the person and import all exports again "
                     "(keep your original export files), or use the same settings as before."
+                )
+            saved_parser = meta.get("parser")
+            if parser and saved_parser != parser:
+                raise StoreError(
+                    f"'{pid}' was saved with parser '{saved_parser or 'unknown (an older chatsim)'}', "
+                    f"but this import uses '{parser}'. The parser changed how messages are read, so mixing "
+                    "them could create duplicate messages. Remove the person and import all exports again "
+                    "(keep your original export files)."
                 )
             existing = self.load_messages(pid)
         else:
@@ -201,6 +212,8 @@ class Vault:
 
         if redaction_profile and not meta.get("redaction_profile"):
             meta["redaction_profile"] = redaction_profile
+        if parser and not meta.get("parser"):
+            meta["parser"] = parser   # only reached for a new person: a missing parser is refused above
 
         info = dict(import_info or {})
         sha = info.get("sha256")

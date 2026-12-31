@@ -1,0 +1,3 @@
+# Keep LF line endings in the repository and in every checkout (AGENTS.md rule 7),
+# also on Windows PCs where git is set to core.autocrlf=true.
+* text=auto eol=lf

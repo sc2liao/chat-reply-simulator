@@ -82,6 +82,21 @@ class VaultTests(unittest.TestCase):
         with self.assertRaises(StoreError):
             self.add(self.msgs, redaction_profile="standard-v2")
 
+    def test_mixing_parser_versions_is_refused(self):
+        self.add(self.msgs, parser="line_pc-v2")
+        self.assertEqual(self.vault.load_meta("xiaohua")["parser"], "line_pc-v2")
+        res = self.add(self.msgs, parser="line_pc-v2")      # same parser: fine
+        self.assertEqual(res["added"], 0)
+        with self.assertRaises(StoreError):
+            self.add(self.msgs, parser="line_pc-v3")
+        self.assertEqual(self.vault.load_meta("xiaohua")["parser"], "line_pc-v2")
+
+    def test_person_saved_without_a_parser_version_is_refused(self):
+        self.add(self.msgs)                                  # like a person saved by an older chatsim
+        with self.assertRaises(StoreError) as ctx:
+            self.add(self.msgs, parser="line_pc-v2")
+        self.assertIn("older chatsim", str(ctx.exception))
+
     def test_unicode_line_separators_survive(self):
         tricky = [
             Message("2026-01-05T09:00", ME, "a\u2028b\u2029c\x85d"),
@@ -124,7 +139,7 @@ class IdTests(unittest.TestCase):
     def test_validate_person_id(self):
         for good in ("小華", "mary-ann", "a_b", "x1"):
             self.assertEqual(validate_person_id(good), good)
-        for bad in ("", "../x", "a b", "a/b", "a\\b", ".", "..", "nul", "x" * 65):
+        for bad in ("", "../x", "a b", "a/b", "a\\b", ".", "..", "nul", "x" * 65, "abc\n"):
             with self.assertRaises(StoreError):
                 validate_person_id(bad)
 

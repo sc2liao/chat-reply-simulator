@@ -16,6 +16,16 @@ the vault (`store.py`: merge and de-duplicate, atomic writes, versioned redactio
 Checked on a real export in a throw-away vault: counts equal an independent first analysis; nothing identifiable was left after redaction;
 two overlapping partial exports merge to exactly the full chat in either order; importing a file twice adds nothing.
 
+Review fixes (2026-12-31): day lines need the matching weekday (D14), parser versions are recorded and checked (D15),
+names cut at a space stop the import (D16), stricter person ids; 89 tests. Follow-ups found by the review and by the check on the
+owner's real export (2026-12-31), best done before real chats are imported:
+
+| Task | What |
+|---|---|
+| P1-F1 | A different contact with the same display name is merged into the existing person without notice. `import` should say whether it creates a new person or adds to an existing one, and warn when an import into an existing person has no duplicates but overlapping dates (a sign it is another chat). |
+| P1-F2 | Redaction false positives: `thanks.be careful`, `ok.me too`, `Apple.TV` become `<URL>`; `價格 100 200 300` becomes `<NUMBER>`. Tighten `BARE_URL_RE` and the digit-run rule, with tests, and bump `REDACTION_VERSION` to 2. |
+| P1-F3 | LINE event lines are stored as if the person typed them (found on the real export): the duration of a call that took place (`MM:SS` as the whole message, should be kind `call`), `<name> unsent a message.` (should be a system event like `Message unsent.`), `Gifted you some stickers!`, `<name> made an <u>announcement</u>.`, LINE Pay transfer notices (Chinese system text with an amount) and file attachments shown as a bare file name (`notes.pdf`). Recognise them with invented tests, let `sniff` count them, and bump `LinePcImporter.version` to 3. For P2: a message that is only a link becomes `<URL>` after redaction and should not be used as an example reply. |
+
 ---
 
 ## P2 Datasets and evaluation (no model needed)

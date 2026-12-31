@@ -49,8 +49,9 @@ Vault layout (target; P1 creates the first two files):
 * Stats and logs use the roles `me` (vault owner) and `them` (saved person), never names.
 
 `person.json` fields: `schema_version`, `id`, `display_name` (the other person), `me_name`, `participants`, `source_format`,
-`redaction_profile`, `created`, `updated`, `first_ts`, `last_ts`, `counts` (`total` + per kind), `imports[]` (sha256, bytes, format,
-parsed, added, duplicates, dropped_empty, system_events, redact_mode, redactions, at).
+`parser` (importer name and version, e.g. `line_pc-v2`), `redaction_profile`, `created`, `updated`, `first_ts`, `last_ts`,
+`counts` (`total` + per kind), `imports[]` (sha256, bytes, format, parser, parsed, added, duplicates, dropped_empty, system_events,
+redact_mode, redactions, at).
 
 ## 4. Cleaning and privacy (`clean.py`)
 
@@ -61,6 +62,9 @@ mentions accounts, cards, passwords or codes (Chinese or English words), every r
 This is best effort and cannot promise that no personal data remains.
 `REDACTION_VERSION` must be bumped whenever the rules change, because stored text is part of the de-duplication key.
 The store refuses to merge an import made with a different profile (the owner removes the person and imports the original exports again).
+Parsing is versioned the same way, because timestamps and text come from the parser: each importer has a `version`, `person.json`
+records `parser` (e.g. `line_pc-v2`), and the store refuses an import made with a different parser version, or into a person saved
+before parser versions were recorded (decision D15).
 
 ## 5. Models: three roles
 
@@ -89,6 +93,8 @@ At chat time:
 
 Risks to test early: Qwen drifting to Simplified Chinese (explicit instruction, examples, a script check and re-generate; optionally an OpenCC s2tw fallback after checking its license),
 very short messages (median about 6 characters) so the previous turns matter more than any "personality" description, stickers and photos that text cannot express.
+On PCs without an NVIDIA GPU the chat model runs on the CPU, so prompt length is waiting time, and retrieved examples change every turn, so Ollama cannot reuse a cached prompt:
+P3 records the prompt speed (`prompt_eval_count`, `prompt_eval_duration` in Ollama's response) and P4 sets the number of examples per tier.
 
 ## 7. Route B: fine-tuning (P5)
 
@@ -152,3 +158,5 @@ the two sides write very differently, so a *per-person* style is learnable, but 
 * Does `think: false` behave the same through every Ollama route the program uses? (P3: test on the installed version.)
 * How many examples fit in the prompt for the small tiers (qwen3:1.7b/4b)? (P3/P4.)
 * Best way to handle photos and stickers in replies: skip, or let the model emit `[sticker]`? (P4, ask the owner.)
+* Does Ollama's `ADAPTER` line load a LoRA trained on the chosen Qwen base? Ollama's adapter import was documented for only some model families, so test it
+  on the installed version at the start of P5-1. If it does not work, the fallback is a merged model per person (several GB each) instead of a small adapter.

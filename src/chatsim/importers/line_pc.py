@@ -2,13 +2,14 @@
 
 Observed format (details and caveats in docs/LINE_PC_FORMAT.md):
 
-    2026.01.05 Monday             date line (the weekday text is ignored)
+    2026.01.05 Monday             day line: date + the English weekday of that date
     09:00 Name message text       HH:MM, one space, sender name, one space, text
     next line of the same msg     multi-line messages continue on plain lines
     09:12 Message unsent.         system line without a sender
 
 Because the sender is separated from the text by a single space, names are
 learned from the file itself (or given with --names) instead of guessed per line.
+A date inside a message ("2026.12.30 去台北") is not a day line: the weekday must match.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from typing import List, Optional, Sequence, Tuple
 from ..models import KIND_CALL, KIND_EMPTY, KIND_PHOTO, KIND_STICKER, KIND_TEXT, KIND_VIDEO, Message
 from .base import ImporterError, ParseResult
 
-DATE_RE = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:[ \t]+\S+)?[ \t]*$")
+DATE_RE = re.compile(r"^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:[ \t]+(\S+))?[ \t]*$")
 TIMED_RE = re.compile(r"^(\d{1,2}):(\d{2}) (.*)$")
 TAB_TIMED_RE = re.compile(r"^\d{1,2}:\d{2}\t")   # looks like the (unverified) mobile format
 
@@ -40,15 +41,34 @@ MAX_AUTO_NAMES = 8        # at most this many participants are auto-detected
 MIN_NAME_SHARE = 0.02     # a name must start at least 2% of the message lines
 MIN_COVERAGE = 0.98       # detected names must explain at least 98% of message lines
 
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _weekday_matches(word: Optional[str], day: date) -> bool:
+    """True if `word` is the English weekday of `day`, full or short ("Monday", "Mon"), any case."""
+    if not word:
+        return False
+    name = WEEKDAYS[day.weekday()]
+    return word.lower() in (name, name[:3])
+
 
 def _classify(line: str) -> Tuple[str, object]:
-    """Return ("date", date) | ("timed", (hour, minute, rest)) | ("other", None)."""
+    """Return ("date", date) | ("timed", (hour, minute, rest)) | ("datelike", None) | ("other", None).
+
+    A day line is a date followed by its own English weekday ("2026.01.05 Monday").
+    A real date without that weekday is "datelike": ordinary message text. This matters
+    because Chinese has no spaces: "2026.12.30 去台北" inside a message looks like
+    "date + one word", and reading it as a day line would give the following messages
+    the wrong date.
+    """
     m = DATE_RE.match(line)
     if m:
         try:
-            return "date", date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            day = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
         except ValueError:
-            pass
+            day = None
+        if day is not None:
+            return ("date", day) if _weekday_matches(m.group(4), day) else ("datelike", None)
     m = TIMED_RE.match(line)
     if m:
         hour, minute = int(m.group(1)), int(m.group(2))
@@ -68,6 +88,12 @@ def _clean_names(names: Optional[Sequence[str]]) -> List[str]:
 
 class LinePcImporter:
     name = "line_pc"
+    # Bump `version` whenever the same export would give different messages (ts, sender,
+    # text, kind or seq). Stored messages are de-duplicated by (ts, sender, text, seq), so
+    # the vault refuses to mix parser versions (see importers.parser_id, Vault.add_import).
+    #   v1 (2026-12-30): first version; not recorded in person.json.
+    #   v2 (2026-12-31): a day line needs the matching English weekday.
+    version = 2
 
     # ------------------------------------------------------------------ sniff
     def sniff(self, text: str) -> float:
@@ -75,9 +101,10 @@ class LinePcImporter:
         dates = timed = tabbed = 0
         for raw in head.split("\n"):
             line = raw.rstrip("\r")
-            if DATE_RE.match(line):
+            kind, _ = _classify(line)
+            if kind == "date":
                 dates += 1
-            elif TIMED_RE.match(line):
+            elif kind == "timed":
                 timed += 1
             elif TAB_TIMED_RE.match(line):
                 tabbed += 1
@@ -86,7 +113,7 @@ class LinePcImporter:
         return 0.9 if timed >= 5 else 0.6
 
     # ------------------------------------------------------------------ names
-    def _detect_names(self, timed_rests: List[str], warnings: List[str]) -> List[str]:
+    def _detect_names(self, timed_rests: List[str], warnings: List[str], uncertain: List[str]) -> List[str]:
         first_tokens: Counter = Counter()
         for rest in timed_rests:
             token = rest.split(" ", 1)[0]
@@ -112,6 +139,7 @@ class LinePcImporter:
                         following[tail] += 1
             n = sum(following.values())
             if n >= 5 and following.most_common(1)[0][1] / n >= 0.9:
+                uncertain.append(name)
                 warnings.append(
                     f"Every message from '{name}' starts with the same second word. "
                     "If the name contains a space, pass the full names with --names."
@@ -136,7 +164,8 @@ class LinePcImporter:
                     timed_rests.append(rest)
 
         explicit = _clean_names(names)
-        known = explicit if explicit else self._detect_names(timed_rests, warnings)
+        uncertain: List[str] = []
+        known = explicit if explicit else self._detect_names(timed_rests, warnings, uncertain)
         by_length = sorted(known, key=len, reverse=True)
 
         # Pass 2: build messages.
@@ -144,6 +173,7 @@ class LinePcImporter:
         system_events = 0
         orphan_lines = 0
         attached_timed = 0
+        datelike_text = 0
         current_date: Optional[date] = None
         cur: Optional[list] = None  # [ts, sender, [body lines]]
 
@@ -190,15 +220,22 @@ class LinePcImporter:
                 else:
                     orphan_lines += 1
                 continue
-            # plain line: continuation of the current message
+            # plain line (or a date without its weekday): continuation of the current message
             if cur is not None:
                 cur[2].append(line)
+                if kind == "datelike":
+                    datelike_text += 1
             elif line.strip():
                 orphan_lines += 1
         flush()
 
         if orphan_lines > 5:
             warnings.append(f"{orphan_lines} lines could not be placed in any message and were ignored.")
+        if datelike_text:
+            warnings.append(
+                f"{datelike_text} line(s) inside messages start with a date but have no matching English "
+                "weekday, so they are not day lines; they were kept as message text."
+            )
         if attached_timed:
             many = attached_timed > 5 and attached_timed > 0.02 * max(len(timed_rests), 1)
             warnings.append(
@@ -220,4 +257,5 @@ class LinePcImporter:
             participants=participants,
             system_events=system_events,
             warnings=warnings,
+            uncertain_names=uncertain,
         )

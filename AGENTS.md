@@ -30,7 +30,7 @@ chats are in Traditional Chinese.
 
 | Phase | What | Status | Needs |
 |---|---|---|---|
-| P1 | Foundation: LINE PC importer, redaction, vault, stats, CLI, tests | **DONE** (2026-12-30) | - |
+| P1 | Foundation: LINE PC importer, redaction, vault, stats, CLI, tests | **DONE** (2026-12-30; review fixes and real-export check 2026-12-31; follow-ups P1-F1 to P1-F3 open, best done before real chats are imported) | - |
 | P2 | Datasets and evaluation (time split, fine-tune export, style metrics) | TODO, unassigned | P1 |
 | P3 | Runtime: Ollama client, hardware tiers, `doctor`, chat REPL baseline | TODO, unassigned | P1 |
 | P4 | Retrieval: per-person embedding index, few-shot prompts, blind test | TODO | P2, P3 |
@@ -49,6 +49,9 @@ AGENTS.md               this file (CLAUDE.md just points here)
 README.md               quick start for the owner
 pyproject.toml          package metadata, no runtime dependencies
 run_chatsim.py          launcher: python run_chatsim.py <command>
+.gitattributes          LF line endings on every PC
+.gitignore              keeps exports, vault files, packs and Python caches out of git
+.githooks/pre-commit    runs tests/test_hygiene.py before each commit (enable once per clone, section 5)
 config/tiers.json       hardware -> model table (shared default, in git)
 docs/DESIGN.md          architecture and design decisions
 docs/ROADMAP.md         phases and tasks with acceptance criteria
@@ -75,6 +78,7 @@ python run_chatsim.py persons                                 # list saved peopl
 python run_chatsim.py stats PERSON [--json]                   # numbers about one chat
 python run_chatsim.py remove PERSON --yes                     # delete a saved person
 python run_chatsim.py where                                   # print the vault folder
+git config core.hooksPath .githooks                           # once per clone: privacy check before each commit
 ```
 
 `--vault DIR` (or the environment variable `CHATSIM_HOME`) selects another vault, e.g. a temporary one for experiments.
@@ -83,7 +87,8 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 ## 6. Rules
 
 1. **Privacy.** Chat content is private data about the owner and the other person. Never commit, paste, print or send: exports, vault files, packs, adapters, datasets (`*.jsonl`), indexes, keys,
-   or real names, quotes and numbers from any chat. Tests, docs and fixtures use invented data only (`tests/samples.py`). The CLI prints counts and ids, never message text; keep it that way.
+   or real names, quotes and numbers from any chat. Statistics about a real chat (message counts, who writes how much, reply delays, emoji habits) stay out of git and docs too: they describe real people.
+   Tests, docs and fixtures use invented data only (`tests/samples.py`). The CLI prints counts and ids, never message text; keep it that way.
 2. **Nothing leaves the PC without the owner's explicit OK.** The only network use is the local Ollama server and model downloads the owner asked for. No cloud APIs, no telemetry, no GPU rental, no company-managed cloud folders (OneDrive/SharePoint at work) for the vault or packs.
 3. **Never send messages for the owner.** The program shows suggestions and simulated replies; the owner sends.
 4. **Dependencies.** Standard library only until a phase needs more. Before adding a package, record it in the register below and prefer MIT, BSD or Apache-2.0.
@@ -94,7 +99,7 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
    If something is blocked or disappears, stop, diagnose read-only, and report it to the owner instead of building variants.
 6. **Tests.** Every change comes with tests on invented data. Keep `python -m unittest discover -s tests -v` green, including `tests/test_hygiene.py`.
 7. **Cross-platform.** Windows first, Linux later: `pathlib`, `encoding="utf-8"` everywhere, write `\n` line endings, no shell-specific code.
-8. **Redaction changes** bump `REDACTION_VERSION` in `clean.py`: stored text is part of the de-duplication key and the store refuses mixed profiles.
+8. **Redaction and parser changes** bump `REDACTION_VERSION` in `clean.py` or the importer's `version` (e.g. `LinePcImporter.version`): stored timestamps and text are part of the de-duplication key, so the store refuses to mix redaction profiles or parser versions.
 9. **Raw exports are the owner's originals.** Never modify them; work on copies, outside the repo.
 10. **Docs stay true.** Update the status board, decision log and handoff log in the same change; update `docs/DESIGN.md` when a decision changes.
 
@@ -102,8 +107,8 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 
 * **Message record** (`messages.jsonl`, one JSON object per line, UTF-8, `\n` endings): `{"ts":"2026-01-05T09:00","sender":"<name>","text":"<redacted text>","kind":"text|photo|sticker|video|call","seq":0}`.
   `ts` is local time at minute resolution. Identity key: `(ts, sender, text, seq)`. Read the file with `newline="\n"` (`store.Vault.load_messages` does), not `splitlines()`.
-* **Import pipeline** (`cli.cmd_import`): decode -> `importers.detect().parse()` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes).
-* **Python API**: `importers.detect/IMPORTERS`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
+* **Import pipeline** (`cli.cmd_import`): decode -> `importers.detect().parse()` -> stop if `uncertain_names` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version).
+* **Python API**: `importers.detect/IMPORTERS/parser_id`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
   `store.Vault(root).list_persons/load_meta/load_messages/add_import/remove_person`, `stats.compute_stats`.
 * **Person metadata** (`person.json`): see DESIGN section 3.
 * **Parameters**: burst gap 2 min, session gap 6 h, 4 context turns, a reply must contain real text and answer the other side.
@@ -140,6 +145,10 @@ Runtime: none (Python standard library). Planned, none added yet; check the exac
 | D11 | Stats and logs use the roles `me` / `them`, never names. | Keeps names out of outputs. |
 | D12 | P1 accepts exactly two participants; groups in P8. | Owner: "maybe group could be later". |
 | D13 | Person id = lowercase slug of the other person's name (any language letters, digits, `-`, `_`; max 64). | Safe folder names on Windows and Linux. |
+| D14 | A LINE PC day line counts only with the English weekday of its date (`2026.01.05 Monday` or `Mon`); any other date-like line is message text. | Chinese has no spaces, so a "date + phrase" line inside a message looked like a day line: its text was lost and the following messages got the wrong date. |
+| D15 | Each importer has a `version`; `person.json` records `parser` (e.g. `line_pc-v2`) and the store refuses a different or missing one, like the redaction profile. | Timestamps and text come from the parser and are part of the de-duplication key; after a parser fix, re-importing would add duplicates. |
+| D16 | `import` stops when an auto-detected name may be cut at a space, until `--names` is given. | Otherwise the rest of the name is stored at the start of every message, which spoils the text the simulator learns from. A rare false alarm costs only one `--names`. |
+| D17 | The code is kept in the owner's GitHub repository `sc2liao/chat-reply-simulator` (remote `origin`, branch `master`). The repository is public, so commits carry the author `sc2liao` with GitHub's private "noreply" address, never a real e-mail (set once per clone: `git config user.email 30033342+sc2liao@users.noreply.github.com`). Only code and docs go there: no private data and no statistics about a real chat (rule 1). | Owner's choice (Q8, 2026-12-31). The other PCs can clone the code (R3); private data travels separately as encrypted packs (R4, P6). Anyone can read a public repository, including the e-mail inside each commit. |
 
 ## 10. Open questions for the owner
 
@@ -149,6 +158,9 @@ Runtime: none (Python standard library). Planned, none added yet; check the exac
 * **Q4 Reply style**: should a simulated reply be several short bubbles like real chat (default) or one message?
 * **Q5 Language**: Traditional Chinese only, or also English/Japanese mixed in? This affects model choice and the evaluation.
 * **Q6 Stickers and photos**: should simulated replies ever contain a `[sticker]` placeholder, or text only?
+* **Q7 Agents and real data**: may AI agents run `chatsim` on your real exports or vault? Their output (participant names, person ids, counts) then goes to the agent's cloud model. Suggested: agents use invented data only; you run real-data commands yourself and share only what you choose.
+  Update 2026-12-31: the owner attached the real export to an agent session so the agent could run the format check; whether agents may do this in general is still open.
+* **Q8 Git remote**: answered 2026-12-31, see D17.
 
 ## 11. Handoff protocol
 
@@ -159,6 +171,33 @@ Runtime: none (Python standard library). Planned, none added yet; check the exac
 
 ## 12. Handoff log (newest first)
 
+* **2026-12-31, Claude (second session): real-export check, privacy clean-up, git remote.** The owner attached the real export, so the agent ran `sniff`,
+  a `--dry-run` import and a count-only script on it (nothing saved; no message text printed or written anywhere). Result: detected as `line_pc`, two participants,
+  no warnings, the same message count as in the first session. Every day line carries its full English weekday and the dates only go forward; the v1 and v2
+  day-line rules read the file identically and no line inside a message starts with a date, so D14 changes nothing for this export and only guards later ones.
+  The file has LF line endings and no header lines (LINE_PC_FORMAT said CRLF; corrected).
+  Found: LINE event lines stored as if the person typed them (call durations, `<name> unsent a message.`, transfer, gift and announcement notices, file names): new follow-up P1-F3.
+  Privacy check before the first commit: no names, quotes, phone or account numbers from the chat in any file or in the staged snapshot. But DESIGN section 12
+  and LINE_PC_FORMAT held rounded statistics of the real chat (volume, share per side, reply delay, emoji habits), and rule 4 named the owner's employer.
+  Both were removed from the working tree *and* from the staged snapshot before the first commit, so they never entered the git history; rule 1 now names statistics.
+  Git: remote `origin` = GitHub `sc2liao/chat-reply-simulator` (D17, Q8 answered). The repository was public when checked, so the agent asked the owner before the first push;
+  the owner kept it public and chose to hide the e-mail: both commits were remade with the GitHub noreply address before anything was pushed.
+  Not done / next: P1-F1 to P1-F3 (small; best before the first real import), then the thin P3 suggested in the entry below.
+* **2026-12-31, Claude (review session): P1 review, importer fixes, git.** Reviewed all code and docs: P1 matched its docs and its 80 tests were green.
+  Probes with invented data found four problems, now fixed (89 tests, all green):
+  (1) a line inside a message that starts with a date (e.g. `2026.12.30` + a Chinese phrase) was read as a day line: its text was lost and the following messages got the wrong date (D14);
+  (2) an auto-detected name cut at a space ("Mary" of "Mary Ann") was saved with "Ann" at the start of every message; `import` now stops until `--names` is given (D16);
+  (3) parser changes had no version guard; importers now have a `version`, `person.json` records `parser` (`line_pc-v2`) and the store refuses a mismatch (D15);
+  (4) `validate_person_id` accepted a trailing newline.
+  Put the code in a local git repository (branch `master`, no remote yet, Q8): the first commit is P1 as delivered (minus the real-chat statistics and the employer's name, see the entry above), the second is this change.
+  Added `.gitattributes` (LF everywhere; this PC has `core.autocrlf=true`) and `.githooks/pre-commit` (runs the hygiene test; enable once per clone with `git config core.hooksPath .githooks`).
+  This PC: Ollama 0.40.26 is running with `qwen3:8b` and `qwen2.5:7b` (`qwen3-embedding:0.6b` not pulled); 16 GB RAM, Intel integrated GPU, no NVIDIA, so tier `m` (`qwen3:8b`, on the CPU). No vault folder exists here.
+  **Owner check needed:** run `sniff` once on the real LINE export: it should still detect `line_pc` with the same message count as in the first session,
+  and the warning about lines that "start with a date" should be absent or report only a few lines. Many such lines would mean the real day lines differ from the observed format.
+  (Done in the second session, see the entry above.)
+  Not done / next: review follow-ups P1-F1 (same display name merges into an existing person) and P1-F2 (redaction false positives) in `docs/ROADMAP.md`, best before real chats are imported.
+  Suggested next task: a thin P3 (Ollama client + chat REPL) with a few of the person's real replies from `clean.iter_exchanges` as prompt examples; without examples the model knows nothing about the person.
+  Risks noted in DESIGN sections 6 and 13: prompt speed on CPU-only PCs, and whether Ollama's `ADAPTER` works with Qwen (check before building P5). New questions Q7 and Q8.
 * **2026-12-30, Claude (first session): P1 done.** Built the importer, cleaner, vault, stats, CLI and 80 tests; wrote these docs.
   Verified on the owner's real export in a throw-away vault (since deleted): counts matched an independent first analysis (messages, kinds, turns, sessions, same-minute repeats);
   after redaction no links, 8+ digit runs, e-mail addresses or ID-like numbers were left; overlapping partial exports merged to exactly the full chat in either order.

@@ -1,8 +1,12 @@
 """Importer plug-in contract.
 
 To support a new chat app, add a module in this package with a class that has
-`name`, `sniff(text) -> float` and `parse(text, names=None) -> ParseResult`,
+`name`, `version`, `sniff(text) -> float` and `parse(text, names=None) -> ParseResult`,
 then register an instance in importers/__init__.py (IMPORTERS).
+
+Bump `version` whenever the same file would parse into different messages: the
+vault records "<name>-v<version>" per person and refuses to mix versions, because
+the de-duplication key (ts, sender, text, seq) comes from the parser.
 """
 from __future__ import annotations
 
@@ -23,10 +27,15 @@ class ParseResult:
     participants: List[str]          # in order of first appearance
     system_events: int = 0           # lines such as "Message unsent." that carry no sender
     warnings: List[str] = field(default_factory=list)   # never contain message text
+    # Auto-detected names that may be cut at a space ("Mary" of "Mary Ann"). `import` refuses
+    # them until the user passes the full names, because the rest of the name would be
+    # stored at the start of every message.
+    uncertain_names: List[str] = field(default_factory=list)
 
 
 class Importer(Protocol):
     name: str
+    version: int                     # parser version, see the module docstring
 
     def sniff(self, text: str) -> float:
         """Return 0.0 (not this format) .. 1.0 (certainly this format)."""

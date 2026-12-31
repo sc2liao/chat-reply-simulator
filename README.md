@@ -21,7 +21,7 @@ py -3 run_chatsim.py stats PERSON
 
 `sniff` shows which names the file contains, so you know what to pass to `--me`. `import` saves the other person under an id made from their name.
 Importing a newer or overlapping export of the same chat later adds only the new messages.
-If a name contains a space, add `--names "Name One,Name Two"`.
+If a name contains a space, `sniff` warns and `import` stops: add `--names "Name One,Name Two"` with both full names.
 
 ## Where is my data?
 

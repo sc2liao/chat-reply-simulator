@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import __version__
 from .clean import REDACT_MODES, assign_seq, redact_messages, redaction_profile
-from .importers import IMPORTERS, ImporterError, detect
+from .importers import IMPORTERS, ImporterError, detect, parser_id
 from .models import KIND_EMPTY
 from .stats import compute_stats, format_stats
 from .store import StoreError, Vault, slugify
@@ -81,6 +81,12 @@ def cmd_import(args: argparse.Namespace) -> int:
     result = importer.parse(text, names=names)
     for w in result.warnings:
         print(f"warning: {w}", file=sys.stderr)
+    if result.uncertain_names:
+        raise ImporterError(
+            f"The name(s) {', '.join(result.uncertain_names)} may be cut at a space, which would store the rest "
+            'of the name at the start of every message. Pass both names with --names "Name One,Name Two" '
+            "(full names, exactly as LINE shows them)."
+        )
 
     if len(result.participants) != 2:
         raise ImporterError(
@@ -120,10 +126,12 @@ def cmd_import(args: argparse.Namespace) -> int:
         print("dry run: nothing was saved")
         return 0
 
+    parser = parser_id(importer)
     info = {
         "sha256": hashlib.sha256(raw).hexdigest(),
         "bytes": len(raw),
         "format": result.format,
+        "parser": parser,
         "parsed": len(result.messages),
         "dropped_empty": dropped_empty,
         "system_events": result.system_events,
@@ -140,6 +148,7 @@ def cmd_import(args: argparse.Namespace) -> int:
         messages=messages,
         import_info=info,
         redaction_profile=redaction_profile(args.redact),
+        parser=parser,
     )
     if res["already_imported"]:
         print("note: this exact file was imported before")

@@ -1,0 +1,16 @@
+#!/bin/sh
+# chatsim pre-commit hook: refuse the commit if private-looking files (chat exports,
+# vault files, datasets, packs, model files) are inside the repository folder.
+# See AGENTS.md rule 1. Enable it once per clone:
+#     git config core.hooksPath .githooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+for py in python python3; do
+    if "$py" -c "import sys; sys.exit(sys.version_info < (3, 10))" >/dev/null 2>&1; then
+        exec "$py" -m unittest discover -s tests -p "test_hygiene.py" -q
+    fi
+done
+if py -3 -c "import sys; sys.exit(sys.version_info < (3, 10))" >/dev/null 2>&1; then
+    exec py -3 -m unittest discover -s tests -p "test_hygiene.py" -q
+fi
+echo "pre-commit: Python 3.10 or newer not found; cannot run tests/test_hygiene.py" >&2
+exit 1
