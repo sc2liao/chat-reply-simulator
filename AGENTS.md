@@ -122,7 +122,7 @@ python run_chatsim.py chat PERSON [--as MEMBER] [--mode them|me] [--model TAG] [
 python run_chatsim.py index PERSON [--role them|me|both] [--as MEMBER] [--rebuild]  # embedding index (needs the embedding model)
 python run_chatsim.py eval-generate PERSON [--role them|me] [--limit 50] [model options]   # generated replies for held-out conversations
 python run_chatsim.py blind-test PERSON [--role them|me] [--rounds 10] [model options]     # owner guesses real vs generated; saves the score
-python run_chatsim.py gui [model options]                     # the desktop window (also: double-click chatsim-gui.bat)
+python run_chatsim.py gui [FILE] [model options]              # the desktop window (also: double-click chatsim-gui.bat; FILE: an export to import)
 python run_chatsim.py ui [--port N] [--no-browser] [model options]   # local web page for chatting (127.0.0.1 only)
 python run_chatsim.py pack PERSON --out FILE [--no-index] [--force]   # encrypted file to carry a person to another PC
 python run_chatsim.py unpack FILE [--person ID]               # add the person in a pack (new, or merged by message key)
@@ -308,6 +308,8 @@ Check the exact version's license when adding anything:
     0.27 s instead of 0.31 s for 12,000 vectors of 1024 numbers (best of three runs), the same scores (test in `tests/test_retrieve_index.py`).
   * Not done: `numpy` (it needs the owner's OK and a check of the licenses of the libraries its wheel bundles, rule 4); the gain would matter only on
     a GPU PC with tens of thousands of replies, where examples are picked for every message.
+  * Small idea from the fourth session, done: drop an export onto `chatsim-gui.bat` (or its shortcut) and the window opens with it in the import
+    (`chatsim gui FILE`; tests in `tests/test_gui.py`). Dropping onto the open window needs tkdnd (not part of Python): not offered.
 
 * **2027-01-01, Claude (sixth session, part 6): the web page catches up with the window (D43).**
   * `webui.py` runs on `app.Core` now. New on the page: Import a chat… (the file's bytes are sent; the window's steps, with the full names, the

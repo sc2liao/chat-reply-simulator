@@ -189,6 +189,18 @@ class GuiTests(unittest.TestCase):
         stats.destroy()
         self.assertEqual(self.errors, [])
 
+    def test_a_dropped_export_opens_the_import_dialog(self):
+        self.app = app = gui.App(self.root, self.vault, core=Core(self.vault, hardware=HARDWARE, tiers=hw.load_tiers()),
+                                 import_file=self.export)
+        dialog = app.dropped_import
+        self.assertIsNotNone(dialog)
+        dialog.withdraw()
+        self.pump(lambda: dialog.sniffed is not None)
+        self.assertEqual(sorted(dialog.names), sorted([ME, OTHER]))
+        self.assertIsNone(app.import_file)                             # only once
+        dialog.destroy()
+        self.assertEqual(self.errors, [])
+
     def test_import_dialog_asks_for_the_date_order(self):
         unclear = self.dir / "whatsapp.txt"
         unclear.write_text(SAMPLE_WHATSAPP_AMBIGUOUS, encoding="utf-8")
@@ -397,6 +409,14 @@ class GuiCommandTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("needs Tkinter", err)
         self.assertIn("chatsim ui", err)
+
+    @unittest.skipIf(gui is None, "no Tkinter")
+    def test_a_file_is_passed_to_the_window(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gui, "run_gui", return_value=0) as run:
+            self.assertEqual(main(["gui", str(Path(tmp) / "chat.txt"), "--vault", tmp]), 0)
+            self.assertEqual(run.call_args.kwargs["import_file"], Path(tmp) / "chat.txt")
+            self.assertEqual(main(["gui", "--vault", tmp]), 0)
+            self.assertIsNone(run.call_args.kwargs["import_file"])
 
     @unittest.skipIf(gui is None, "no Tkinter")
     def test_a_start_error_is_reported(self):

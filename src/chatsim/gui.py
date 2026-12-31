@@ -263,9 +263,12 @@ class App:
     """The main window. `core` and `start=False` are for tests."""
 
     def __init__(self, root: tk.Tk, vault: Vault, model: Optional[str] = None, examples: Optional[int] = None,
-                 retrieval: str = "auto", core: Optional[Core] = None, start: bool = True):
+                 retrieval: str = "auto", core: Optional[Core] = None, start: bool = True,
+                 import_file: Optional[Path] = None):
         self.root = root
         self.vault = vault
+        self.import_file = import_file    # an export dropped onto chatsim-gui.bat: the import opens with it when ready
+        self.dropped_import: Optional["ImportDialog"] = None
         self.q: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.alive = True
         self.threads: List[threading.Thread] = []     # background work (see run_bg)
@@ -609,6 +612,9 @@ class App:
         self.refresh_persons()
         self.refresh_overview()
         self.update_controls()
+        if self.import_file is not None:
+            path, self.import_file = self.import_file, None
+            self.dropped_import = self.open_import(path)
 
     def _core_failed(self, exc: BaseException) -> None:
         self.set_status(f"chatsim could not start: {exc}", error=True)
@@ -1881,9 +1887,10 @@ def ask_passphrase(app: App, title: str, text: str, confirm: bool) -> Optional[s
     return dialog.result
 
 
-def run_gui(vault: Vault, model: Optional[str] = None, examples: Optional[int] = None, retrieval: str = "auto") -> int:
+def run_gui(vault: Vault, model: Optional[str] = None, examples: Optional[int] = None, retrieval: str = "auto",
+            import_file: Optional[Path] = None) -> int:
     set_dpi_awareness()
     root = tk.Tk()
-    _OPEN_WINDOWS.append(App(root, vault, model=model, examples=examples, retrieval=retrieval))
+    _OPEN_WINDOWS.append(App(root, vault, model=model, examples=examples, retrieval=retrieval, import_file=import_file))
     root.mainloop()
     return 0

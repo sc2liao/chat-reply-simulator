@@ -25,7 +25,7 @@ How the data moves from an export to a reply, with every file's format: `docs/DA
    tap the name > Export Chat), **Without media**; keep the file on the phone (for example Save to Files), copy it with a cable, and unzip it if
    it is a zip. Details: `docs/TELEGRAM_FORMAT.md`, `docs/WHATSAPP_FORMAT.md`.
 4. Double-click `chatsim-gui.bat`. The chatsim window opens. Click **Import chat…**, choose the export file, choose which name is you, and click
-   **Import**. The window then builds the example index (it offers to download the example search model first if it is missing). Choose the person
+   **Import**. (Or drop the export file onto `chatsim-gui.bat`, or onto a shortcut to it: the window opens with the file in the import.) The window then builds the example index (it offers to download the example search model first if it is missing). Choose the person
    on the left and type. For a desktop icon, make a shortcut to `chatsim-gui.bat` (in the shortcut's properties, "Run: Minimized" hides the short
    black flash at start).
 

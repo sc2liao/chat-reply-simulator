@@ -507,7 +507,8 @@ def cmd_gui(args: argparse.Namespace) -> int:
             _show_error_window(f"The chatsim window could not start: {exc}")
         return 2
     try:
-        return run_gui(Vault(args.vault), model=args.model, examples=args.examples, retrieval=args.retrieval)
+        return run_gui(Vault(args.vault), model=args.model, examples=args.examples, retrieval=args.retrieval,
+                       import_file=Path(args.file) if args.file else None)
     except Exception as exc:                 # e.g. no screen (tk.TclError)
         _show_error_window(f"The chatsim window could not start: {exc}")
         return 2
@@ -880,6 +881,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("gui", parents=[common, model],
                        help="open the chatsim window (also: double-click chatsim-gui.bat); shows chat text")
+    p.add_argument("file", nargs="?", help="a chat export to open in the import dialog (a file dropped onto "
+                                           "chatsim-gui.bat comes here)")
     p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser("ui", parents=[common, model], help="open the chat page in your browser (local only)")

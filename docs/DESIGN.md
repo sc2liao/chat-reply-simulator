@@ -424,6 +424,8 @@ started by a double-click has no console. `chatsim gui` works on Linux too (Tkin
 * **Import** (Import chat…): choose the file, the window reads it (format, names, message counts), the owner picks which name is them, the person id is
   proposed from the other name. The same checks as `chatsim import` (names cut at a space, another chat with the same name: D16, D20), because both
   use `importing.py`. Building the index afterwards is offered and on by default; without the embedding model the window offers the download first.
+  An export dropped onto `chatsim-gui.bat` (or a shortcut to it) reaches `chatsim gui FILE`, and the window opens the import with that file when it
+  is ready. Dropping a file onto the open window would need the Tk extension tkdnd, which Python does not ship, so it is not offered.
 * **Threads**: model calls, import, indexing and downloads run in background threads. Results go back through a queue that the main thread reads every
   40 ms; only the main thread touches widgets. Tk objects must also be *freed* by the main thread, or Python stops with "Tcl_AsyncDelete", so the window
   objects stay referenced until the program ends. A closed dialog and its widgets refer to each other, so Python frees them with its cycle collector,
