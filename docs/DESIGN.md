@@ -179,12 +179,19 @@ replies (`me`) last, so a build that stops (window closed, Ctrl+C, Ollama gone) 
 Embedding is the slow part: about 5 to 9 texts per second on this PC's 4-core CPU (about 16 tokens per text). The batch size (16 to 128) and Ollama's
 thread count made no real difference, and each change of `num_thread` reloads the model. So a chat with 20,000 exchanges takes 40 to 70 minutes here.
 Search is brute-force cosine in pure Python (`math.sumprod`). The vectors of the role are read once when a conversation opens (only that role's rows,
-about 0.25 s for 12,000 replies). Each search embeds the query and compares it with every vector: about 0.5 s for 12,000 replies of 1024 numbers
-(invented data, this PC). Without a GPU the examples are picked once per conversation (D24), so this cost comes once; with a GPU it comes with every message.
+about 0.25 s for 12,000 replies). Each search embeds the query and compares it with every vector: about 0.3 s for 12,000 replies of 1024 numbers
+(invented data, this PC; the query's vector is turned into Python floats once, `index.query_vector`, which saved 15%: `math.sumprod` otherwise
+converts each of its numbers again for every stored vector). Without a GPU the examples are picked once per conversation (D24), so this cost comes once; with a GPU it comes with every message.
 `numpy` would make the comparison much faster. It is not used: it needs the owner's OK, and its Windows wheel bundles compiled libraries whose licenses
 must be checked first (rule 4). Consider it when a chat has tens of thousands of replies and a GPU PC picks examples for every message.
 `Person` works out the sessions once and shares them with the copies made for each group member, so the exchanges of a role take about 20 ms
 after the first (instead of about 180 ms each, measured on 29,000 invented messages).
+
+**Where the time goes** (2027-01-01; an invented LINE chat of 14,606 messages over four years, this PC, the stub Ollama, so only chatsim's own work
+counts): reading and checking the export 0.6 s, saving it 0.1 s; loading the person 0.1 s; statistics 0.2 s; opening a conversation 0.3 s with word
+search and 0.4 s with the index (it reads the vectors); picking examples 0.04 s by words and 0.2 s by meaning; finding the parts for `ask` 0.4 s by
+words and 1.2 s by meaning (about 0.4 s of it works out each passage's id to find its vector, the rest compares the vectors and the words).
+Ollama's own work (loading the model, reading the prompt, writing the reply) takes seconds, so none of these steps needs more code now.
 
 **Evaluation runs** (`eval-generate`, `blind-test`) search only replies from before the test period (`before` = the split cutoff), so a test reply
 can never be its own example. The index holds every exchange (it is built for chatting); the cutoff is applied when searching, so an evaluation needs no

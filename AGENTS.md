@@ -301,6 +301,14 @@ Check the exact version's license when adding anything:
 
 ## 12. Handoff log (newest first)
 
+* **2027-01-01, Claude (sixth session, part 7): speed check on a long chat.**
+  * Timed every local step on an invented chat of 14,606 messages (stub Ollama; numbers in DESIGN section 6, "Where the time goes"): all under
+    half a second except `ask` by meaning (1.2 s), which is small next to the model's answer (6-17 s). No caching added: not worth the code.
+  * The search by meaning turns the query's vector into Python floats once (`index.query_vector`, used by the example search and by `ask`):
+    0.27 s instead of 0.31 s for 12,000 vectors of 1024 numbers (best of three runs), the same scores (test in `tests/test_retrieve_index.py`).
+  * Not done: `numpy` (it needs the owner's OK and a check of the licenses of the libraries its wheel bundles, rule 4); the gain would matter only on
+    a GPU PC with tens of thousands of replies, where examples are picked for every message.
+
 * **2027-01-01, Claude (sixth session, part 6): the web page catches up with the window (D43).**
   * `webui.py` runs on `app.Core` now. New on the page: Import a chat… (the file's bytes are sent; the window's steps, with the full names, the
     date order and the D20 question), Settings… (two groups, like the window's tabs), and ⋯ next to a person: ask (D42), statistics, note (D40),

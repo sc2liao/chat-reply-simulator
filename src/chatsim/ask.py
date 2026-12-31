@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from .dataset import Person
-from .index import _dot, context_text, exchange_id, normalize
+from .index import _dot, context_text, exchange_id, query_vector
 from .llm import ChatResult, OllamaError, strip_think
 from .models import Turn
 from .prompts import ask_nothing, ask_part_header, ask_question, ask_system, colon, labels
@@ -168,8 +168,8 @@ def find_parts(vault: Vault, person: Person, question: str, rt: Runtime, k: int 
                 why = f"{rt.embedding_model} is not installed (ollama pull {rt.embedding_model})"
             else:
                 vectors = _index_vectors(vault, person, info)
-                q = normalize(rt.client.embed(rt.embedding_model, [question], keep_alive=rt.keep_alive,
-                                              options=rt.ollama_options())[0])
+                q = query_vector(rt.client.embed(rt.embedding_model, [question], keep_alive=rt.keep_alive,
+                                                 options=rt.ollama_options())[0])
                 scores = []
                 for spot, w in zip(spots, words):
                     v = vectors.get(spot)

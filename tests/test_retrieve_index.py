@@ -6,7 +6,7 @@ import _path  # noqa: F401
 from chatsim.clean import assign_seq, redact_messages
 from chatsim.dataset import Person, build_exchanges, time_split
 from chatsim.importers.line_pc import LinePcImporter
-from chatsim.index import EmbeddingIndex, EmbeddingSearch, context_text
+from chatsim.index import EmbeddingIndex, EmbeddingSearch, _dot, context_text, normalize, query_vector
 from chatsim.llm import OllamaClient
 from chatsim.models import Exchange, Message, Turn
 from chatsim.prompts import labels
@@ -58,6 +58,17 @@ class LexicalTests(unittest.TestCase):
 
     def test_render_dialog(self):
         self.assertEqual(render_dialog([("me", ["早", "在嗎"]), ("them", ["在"])], LAB), "我：早\n我：在嗎\n對方：在")
+
+
+class VectorTests(unittest.TestCase):
+    def test_query_vector_gives_the_same_scores(self):
+        vec = [3.0, 4.0, 0.0, 1.5]
+        q = query_vector(vec)
+        self.assertIsInstance(q, list)                       # Python floats: converted once per search
+        self.assertEqual(q, normalize(vec).tolist())
+        for other in ([4.0, 3.0, 0.0, 0.0], [-1.0, 2.0, 5.0, 0.5]):
+            stored = normalize(other)                        # as the index keeps it (float32 array)
+            self.assertEqual(_dot(q, stored), _dot(normalize(vec), stored))
 
 
 class IndexTests(unittest.TestCase):
