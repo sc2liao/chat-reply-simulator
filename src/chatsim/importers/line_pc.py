@@ -199,7 +199,9 @@ class LinePcImporter:
         return names
 
     # ------------------------------------------------------------------ parse
-    def parse(self, text: str, names: Optional[Sequence[str]] = None) -> ParseResult:
+    def parse(self, text: str, names: Optional[Sequence[str]] = None,
+              date_order: Optional[str] = None) -> ParseResult:
+        """Parse the whole export. `date_order` is ignored: the dates are written year first."""
         lines = [ln.rstrip("\r") for ln in text.lstrip("\ufeff").split("\n")]
         classified = [_classify(ln) for ln in lines]
         warnings: List[str] = []

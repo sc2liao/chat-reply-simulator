@@ -19,6 +19,7 @@ from .clean import REDACT_MODES
 from .dataset import (DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, MemberError, Person, bubble_text, iter_chats,
                       load_person, person_split)
 from .importers import IMPORTERS, ImporterError
+from .importers.whatsapp_txt import DATE_ORDERS
 from .importing import events_text, fmt_counts, prepare_import, save_import, sniff_file
 from .llm import OllamaError
 from .metrics import style_distance, style_metrics
@@ -54,8 +55,11 @@ def _fmt(d: Dict[str, int]) -> str:
 
 
 # ------------------------------------------------------------------ commands
+DATE_ORDER_TEXT = {"dmy": "day/month/year", "mdy": "month/day/year", "ymd": "year/month/day"}
+
+
 def cmd_sniff(args: argparse.Namespace) -> int:
-    s = sniff_file(Path(args.file))
+    s = sniff_file(Path(args.file), date_order=args.date_order)
     print(f"file: {s.file_name}  ({s.size} bytes, {s.lines} lines)")
     print("format scores: " + ", ".join(f"{n} {v:.2f}" for n, v in s.scores.items()))
     if s.error:
@@ -70,6 +74,12 @@ def cmd_sniff(args: argparse.Namespace) -> int:
               + (" (its id comes from the header unless you give --person ID)" if s.partner else " --person ID"))
     print(f"messages: {s.messages}  ({_fmt(s.kinds)})")
     print(f"system lines skipped: {events_text(s.system_events, s.events)}")
+    if s.uncertain_date_order:
+        print("dates: they fit both day/month/year and month/day/year; import with --date-order dmy "
+              "(31/1/26 is 31 January) or --date-order mdy (1/31/26)")
+    elif s.date_order:
+        how = "as given with --date-order" if args.date_order else "read from the file"
+        print(f"dates: {DATE_ORDER_TEXT.get(s.date_order, s.date_order)} ({how})")
     for w in s.warnings:
         print(f"warning: {w}")
     return 0
@@ -79,8 +89,11 @@ def cmd_import(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
     names = [n for n in args.names.split(",")] if args.names else None
     p = prepare_import(vault, Path(args.file), args.me, person=args.person, names=names, redact=args.redact,
-                       fmt=args.format, on_warning=lambda w: print(f"warning: {w}", file=sys.stderr), group=args.group)
+                       fmt=args.format, on_warning=lambda w: print(f"warning: {w}", file=sys.stderr), group=args.group,
+                       date_order=args.date_order)
     print(f"format: {p.format}")
+    if p.date_order:
+        print(f"dates: {DATE_ORDER_TEXT.get(p.date_order, p.date_order)}")
     if p.is_group:
         print(f"group chat: {p.members} members besides you in this file")
     print(
@@ -683,8 +696,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"chatsim {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    date_order_help = ("WhatsApp: how the phone writes dates, dmy (31/1/26) or mdy (1/31/26); needed only when "
+                       "the file fits both")
     p = sub.add_parser("sniff", help="detect the format of an export file and show what it contains (nothing is saved)")
     p.add_argument("file")
+    p.add_argument("--date-order", choices=list(DATE_ORDERS), help=date_order_help)
     p.set_defaults(func=cmd_sniff)
 
     p = sub.add_parser("import", parents=[common], help="import an export file as a saved person (or add to one)")
@@ -699,6 +715,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="add to the saved person even if the file looks like a different chat")
     p.add_argument("--group", action="store_true",
                    help="save a group chat (more than two people); its id comes from --person or the file's header")
+    p.add_argument("--date-order", choices=list(DATE_ORDERS), help=date_order_help)
     p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("persons", parents=[common], help="list saved people")

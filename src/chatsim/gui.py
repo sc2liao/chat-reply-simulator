@@ -43,7 +43,8 @@ ERROR_COLOR = "#B42318"
 FONT_FAMILIES = ("Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC",
                  "Source Han Sans TC", "PingFang TC", "Segoe UI")
 SEARCH_TEXT = {"ready": "by meaning", "rebuild": "rebuild", "": "by words"}
-FORMAT_NAMES = {"line_pc": "LINE (PC)", "line_phone": "LINE (phone)"}
+FORMAT_NAMES = {"line_pc": "LINE (PC)", "line_phone": "LINE (phone)", "telegram_json": "Telegram",
+                "whatsapp_txt": "WhatsApp"}
 
 # Tk objects must be freed by the main thread. A background thread that finishes after the window closed could
 # otherwise drop the last reference to the window and Python would stop with "Tcl_AsyncDelete". So the window
@@ -1216,6 +1217,8 @@ class ImportDialog(tk.Toplevel):
         self.path: Optional[Path] = None
         self.sniffed = None
         self.used_names: Optional[List[str]] = None       # full names typed by the owner (names cut at a space)
+        self.used_order: Optional[str] = None             # the date order chosen by the owner (WhatsApp)
+        self.order_var = tk.StringVar(value="dmy")
         self.names: List[str] = []
         self.done = False
         self.group_var = tk.BooleanVar(value=False)       # a group chat (D37): set when the file looks like one
@@ -1230,8 +1233,11 @@ class ImportDialog(tk.Toplevel):
         body.pack(fill="both", expand=True)
         wrap = px(560)
         ttk.Label(body, text="1. The chat export", style="Bold.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(body, text="In LINE for PC: open the chat, use the menu at the top right and choose “Save chat”. "
-                             "Scroll up first, so older messages are included.", style="Small.TLabel",
+        ttk.Label(body, text="LINE for PC: open the chat, use the menu at the top right and choose “Save chat” "
+                             "(scroll up first, so older messages are included). LINE on a phone: the chat's menu > "
+                             "Settings > Export chat history. Telegram Desktop: the chat's menu > Export chat history, "
+                             "format “Machine-readable JSON” (choose result.json). WhatsApp: the chat's menu > More > "
+                             "Export chat (unzip it if it comes as a zip).", style="Small.TLabel",
                   wraplength=wrap, justify="left").grid(row=1, column=0, columnspan=2, sticky="w")
         ttk.Button(body, text="Choose file…", command=self.choose).grid(row=2, column=0, sticky="w", pady=px(6))
         self.file_label = ttk.Label(body, text="No file chosen", style="Muted.TLabel")
@@ -1249,6 +1255,15 @@ class ImportDialog(tk.Toplevel):
         for i, var in enumerate(self.name_vars):
             ttk.Entry(self.names_frame, textvariable=var, width=22).grid(row=1, column=i, sticky="w", padx=(0, px(6)))
         ttk.Button(self.names_frame, text="Read again", command=self.read_again).grid(row=1, column=2, sticky="w")
+        self.order_frame = ttk.Frame(body)
+        ttk.Label(self.order_frame, text="The dates in this file can be read two ways. How does your phone write "
+                                         "31 January 2026?", wraplength=wrap, justify="left").grid(
+            row=0, column=0, columnspan=3, sticky="w")
+        ttk.Radiobutton(self.order_frame, text="31/1/26 (day first)", value="dmy", variable=self.order_var).grid(
+            row=1, column=0, sticky="w", padx=(0, px(14)))
+        ttk.Radiobutton(self.order_frame, text="1/31/26 (month first)", value="mdy", variable=self.order_var).grid(
+            row=1, column=1, sticky="w", padx=(0, px(14)))
+        ttk.Button(self.order_frame, text="Read again", command=self.read_with_order).grid(row=1, column=2, sticky="w")
 
         ttk.Label(body, text="3. Save it", style="Bold.TLabel").grid(row=7, column=0, columnspan=2, sticky="w",
                                                                     pady=(px(12), 0))
@@ -1290,24 +1305,30 @@ class ImportDialog(tk.Toplevel):
 
     def choose(self) -> None:
         name = filedialog.askopenfilename(parent=self, title="Choose the chat export",
-                                          filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
+                                          filetypes=[("Chat exports", "*.txt *.json"), ("All files", "*.*")])
         if name:
             self.load(Path(name))
 
-    def load(self, path: Path, names: Optional[Sequence[str]] = None) -> None:
+    def load(self, path: Path, names: Optional[Sequence[str]] = None, date_order: Optional[str] = None) -> None:
         self.path = path
         self.used_names = list(names) if names else None
+        self.used_order = date_order
         self.file_label.configure(text=str(path))
         self.detect_label.configure(text="Reading the file…", style="TLabel")
         self.result.configure(text="")
         self.b_import.state(["disabled"])
         core = self.app.core
-        self.app.run_bg(lambda: core.sniff(path, names=names), done=self._sniffed, fail=self._failed)
+        self.app.run_bg(lambda: core.sniff(path, names=names, date_order=date_order), done=self._sniffed,
+                        fail=self._failed)
 
     def read_again(self) -> None:
         names = [v.get().strip() for v in self.name_vars]
         if self.path is not None and all(names):
-            self.load(self.path, names=names)
+            self.load(self.path, names=names, date_order=self.used_order)
+
+    def read_with_order(self) -> None:
+        if self.path is not None:
+            self.load(self.path, names=self.used_names, date_order=self.order_var.get())
 
     def _sniffed(self, s: Any) -> None:
         if not self.alive():
@@ -1329,6 +1350,11 @@ class ImportDialog(tk.Toplevel):
             self.names_frame.grid(row=6, column=0, columnspan=2, sticky="w", pady=(self.app.px(6), 0))
             return
         self.names_frame.grid_forget()
+        if s.uncertain_date_order:
+            self.group_check.grid_remove()
+            self.order_frame.grid(row=6, column=0, columnspan=2, sticky="w", pady=(self.app.px(6), 0))
+            return
+        self.order_frame.grid_forget()
         if len(self.names) < 2:
             self.result.configure(text=f"Found {len(self.names)} people who wrote. A chat needs at least two.",
                                   style="Error.TLabel")
@@ -1373,7 +1399,7 @@ class ImportDialog(tk.Toplevel):
     def do_import(self) -> None:
         if self.path is None or self.me_var.get() not in self.names:
             return
-        names = self.used_names
+        names, order = self.used_names, self.used_order
         me, pid = self.me_var.get(), self.pid_var.get().strip() or None
         redact = "standard" if self.mask_var.get() else "off"
         merge, path, core, group = self.merge_var.get(), self.path, self.app.core, self.group_var.get()
@@ -1385,7 +1411,7 @@ class ImportDialog(tk.Toplevel):
         self.result.configure(text="Checking and saving…", style="TLabel")
 
         def work() -> tuple:
-            plan = core.prepare_import(path, me, person=pid, names=names, redact=redact, group=group)
+            plan = core.prepare_import(path, me, person=pid, names=names, redact=redact, group=group, date_order=order)
             if plan.another_chat and not merge:
                 return ("another", plan, None)
             return ("saved", plan, core.save_import(plan))

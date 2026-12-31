@@ -139,8 +139,10 @@ class LinePhoneImporter:
             return 0.95
         return 0.85 if msgs >= 5 else 0.6
 
-    def parse(self, text: str, names: Optional[Sequence[str]] = None) -> ParseResult:
-        """Parse the whole export. `names` is not needed: the tabs mark every name exactly."""
+    def parse(self, text: str, names: Optional[Sequence[str]] = None,
+              date_order: Optional[str] = None) -> ParseResult:
+        """Parse the whole export. `names` is not needed: the tabs mark every name exactly.
+        `date_order` is ignored: the dates are written year first."""
         lines = [ln.rstrip("\r") for ln in text.lstrip("\ufeff").split("\n")]
         header = HEADER_RE.match(lines[0]) if lines else None
         partner = header.group(1).strip() if header else None

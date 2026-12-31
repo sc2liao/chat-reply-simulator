@@ -1,8 +1,9 @@
 """Importer plug-in contract.
 
 To support a new chat app, add a module in this package with a class that has
-`name`, `version`, `sniff(text) -> float` and `parse(text, names=None) -> ParseResult`,
-then register an instance in importers/__init__.py (IMPORTERS).
+`name`, `version`, `sniff(text) -> float` and `parse(text, names=None, date_order=None) -> ParseResult`,
+then register an instance in importers/__init__.py (IMPORTERS). An importer that does not need
+`names` or `date_order` accepts and ignores them.
 
 Bump `version` whenever the same file would parse into different messages: the
 vault records "<name>-v<version>" per person and refuses to mix versions, because
@@ -38,6 +39,11 @@ class ParseResult:
     # The other person (or the group) as the file's header names it, when the format has a header
     # (LINE phone: "[LINE] 與<name>的聊天記錄"). Used only to suggest which participant is "me".
     partner: Optional[str] = None
+    # Formats whose dates can be written day first or month first (WhatsApp): how they were read
+    # ("dmy", "mdy" or "ymd"), and whether the file fits both orders. `import` refuses an uncertain
+    # order until the owner gives --date-order, as it does for uncertain names. None/False elsewhere.
+    date_order: Optional[str] = None
+    uncertain_date_order: bool = False
 
 
 class Importer(Protocol):
@@ -48,6 +54,8 @@ class Importer(Protocol):
         """Return 0.0 (not this format) .. 1.0 (certainly this format)."""
         ...
 
-    def parse(self, text: str, names: Optional[Sequence[str]] = None) -> ParseResult:
-        """Parse the whole export. `names` lists participant names when auto-detection is not possible."""
+    def parse(self, text: str, names: Optional[Sequence[str]] = None,
+              date_order: Optional[str] = None) -> ParseResult:
+        """Parse the whole export. `names` lists participant names when auto-detection is not possible;
+        `date_order` ("dmy" or "mdy") says how to read dates that fit both orders."""
         ...

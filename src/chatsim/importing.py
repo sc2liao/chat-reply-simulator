@@ -22,10 +22,19 @@ from .store import KIND_GROUP, KIND_PERSON, StoreError, Vault, slugify
 SAME_CHAT_MIN_OVERLAP = 3
 SAME_CHAT_MIN_SHARE = 0.5
 
+DATE_ORDER_MESSAGE = (
+    "The dates in this file fit both day/month/year and month/day/year (every day in it is 12 or less), so the "
+    "file cannot tell which one your phone uses. Add --date-order dmy if your phone writes 31/1/26 for 31 January, "
+    "or --date-order mdy if it writes 1/31/26."
+)
+
 
 def read_export(path: Path) -> Tuple[str, bytes]:
     """Read an export file as text (UTF-8 with or without BOM, or UTF-16 with BOM)."""
     raw = Path(path).read_bytes()
+    if raw.startswith(b"PK\x03\x04"):
+        raise ImporterError("This is a zip file. Unzip it first, then import the chat's text file (WhatsApp) "
+                            "or result.json (Telegram) from inside it.")
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return raw.decode("utf-16"), raw
     try:
@@ -67,6 +76,8 @@ class Sniff:
     warnings: List[str] = field(default_factory=list)
     uncertain_names: List[str] = field(default_factory=list)
     partner: Optional[str] = None       # the chat's name in the file's header (LINE phone): the other person or the group
+    date_order: Optional[str] = None    # how dates were read ("dmy", "mdy", "ymd"; WhatsApp), else None
+    uncertain_date_order: bool = False  # the file fits day first and month first: --date-order is needed
 
     @property
     def suggested_me(self) -> Optional[str]:
@@ -82,7 +93,7 @@ class Sniff:
         return len(self.participants) > 2
 
 
-def sniff_file(path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
+def sniff_file(path: Path, names: Optional[Sequence[str]] = None, date_order: Optional[str] = None) -> Sniff:
     path = Path(path)
     text, raw = read_export(path)
     line_count = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
@@ -93,7 +104,7 @@ def sniff_file(path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
         s.error = str(exc)
         return s
     s.format = importer.name
-    result = importer.parse(text, names=list(names) if names else None)
+    result = importer.parse(text, names=list(names) if names else None, date_order=date_order)
     for m in result.messages:
         s.participants[m.sender] = s.participants.get(m.sender, 0) + 1
     s.messages = len(result.messages)
@@ -101,6 +112,7 @@ def sniff_file(path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
     s.system_events, s.events = result.system_events, dict(result.events)
     s.warnings, s.uncertain_names = list(result.warnings), list(result.uncertain_names)
     s.partner = result.partner
+    s.date_order, s.uncertain_date_order = result.date_order, result.uncertain_date_order
     return s
 
 
@@ -126,6 +138,7 @@ class ImportPlan:
     warnings: List[str]
     kind: str = KIND_PERSON        # KIND_GROUP for a group chat (D37)
     display_name: str = ""         # the other person's name, or the group's name (header) or id
+    date_order: Optional[str] = None   # how the dates were read (WhatsApp), recorded with the import
 
     @property
     def kinds(self) -> Dict[str, int]:
@@ -163,12 +176,14 @@ def prepare_import(
     fmt: str = "auto",
     on_warning: Optional[Callable[[str], None]] = None,
     group: bool = False,
+    date_order: Optional[str] = None,
 ) -> ImportPlan:
     """Parse, check, redact and compare with the vault; raises ImporterError when the import must stop.
-    `group`: save the file as a group chat (D37); its id comes from `person`, else from the file's header."""
+    `group`: save the file as a group chat (D37); its id comes from `person`, else from the file's header.
+    `date_order`: "dmy" or "mdy" for a file whose dates fit both (WhatsApp)."""
     text, raw = read_export(Path(path))
     importer = detect(text) if fmt == "auto" else IMPORTERS[fmt]
-    result = importer.parse(text, names=[n for n in names] if names else None)
+    result = importer.parse(text, names=[n for n in names] if names else None, date_order=date_order)
     for w in result.warnings:
         if on_warning is not None:
             on_warning(w)
@@ -178,6 +193,8 @@ def prepare_import(
             'of the name at the start of every message. Pass both names with --names "Name One,Name Two" '
             "(full names, exactly as LINE shows them)."
         )
+    if result.uncertain_date_order:
+        raise ImporterError(DATE_ORDER_MESSAGE)
     count, listed = len(result.participants), ", ".join(result.participants) or "none"
     if group and count < 2:
         raise ImporterError(f"Found {count} participant(s) ({listed}). A group chat needs at least two people who wrote.")
@@ -223,7 +240,7 @@ def prepare_import(
         participants=list(result.participants), me=me, other=other, pid=pid, parsed=len(result.messages),
         dropped_empty=len(result.messages) - len(kept), system_events=result.system_events,
         events=dict(result.events), redactions=red, messages=messages, plan=plan, warnings=list(result.warnings),
-        kind=kind, display_name=display,
+        kind=kind, display_name=display, date_order=result.date_order,
     )
 
 
@@ -241,6 +258,8 @@ def save_import(vault: Vault, p: ImportPlan) -> Dict[str, Any]:
         "redact_mode": p.redact_mode,
         "redactions": p.redactions,
     }
+    if p.date_order:
+        info["date_order"] = p.date_order
     return vault.add_import(
         p.pid, display_name=p.display_name or p.other, me_name=p.me, participants=p.participants,
         source_format=p.format, messages=p.messages, import_info=info, redaction_profile=p.profile, parser=p.parser,

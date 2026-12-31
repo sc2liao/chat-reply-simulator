@@ -4,7 +4,7 @@ You are joining a personal project, **chatsim**: a program that reads a chat exp
 and later simulates how they would reply, using a local AI model. Read this file first (5 minutes), pick a task from the
 status board, and finish by updating this file. Details: `docs/DESIGN.md` (architecture), `docs/ROADMAP.md` (tasks),
 `docs/DATA_FLOW.md` (every step from an export to a reply and to fine-tuning, with each file's format), `docs/FAQ.md` (questions of the
-owner and of developers), `docs/LINE_PC_FORMAT.md` and `docs/LINE_PHONE_FORMAT.md` (input formats).
+owner and of developers), `docs/LINE_PC_FORMAT.md`, `docs/LINE_PHONE_FORMAT.md`, `docs/TELEGRAM_FORMAT.md` and `docs/WHATSAPP_FORMAT.md` (input formats).
 
 ## 1. Goal
 
@@ -38,7 +38,7 @@ chats are in Traditional Chinese.
 | P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO, blocked by Q3 (which PC has an NVIDIA GPU; this PC has none). Resource principle decided (D30). P5-1 drafted 2027-01-01: `docs/TRAINING.md` (D35), to be confirmed on the training PC | P2, P3, P4 |
 | P6 | Portability: encrypted person packs, per-PC settings | **DONE** (2026-12-31): P6-1 packs, P6-2 settings, P6-3 `docs/NEW_PC.md`, plus `chatsim setup` (D28); `chatsim uninstall` (D33, 2027-01-01) | P1 |
 | P7 | UI | **DONE**: local web page `chatsim ui` (D27, 2026-12-31); desktop window `chatsim gui` / `chatsim-gui.bat` with import, index, settings, packs and model management (D32, D34, 2027-01-01) | P3 |
-| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | P8-1 LINE phone importer **DONE** (2027-01-01, parser `line_phone-v1`, `docs/LINE_PHONE_FORMAT.md`); P8-4 group chats **DONE** (2027-01-01, D37, DESIGN section 18); P8-3 and P8-5 detailed in the roadmap; the rest TODO | P1 |
+| P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | P8-1 LINE phone importer **DONE** (2027-01-01, parser `line_phone-v1`, `docs/LINE_PHONE_FORMAT.md`); P8-3 Telegram and WhatsApp importers **DONE** (2027-01-01, D41, parsers `telegram_json-v1` and `whatsapp_txt-v1`; to be checked on a real export); P8-4 group chats **DONE** (2027-01-01, D37, DESIGN section 18); P8-5 detailed in the roadmap; the rest TODO | P1 |
 
 To claim a task: change its status to `IN PROGRESS (<agent>, <date>)` here before you start; set `DONE (<date>)` when finished.
 P2 and P3 do not depend on each other and can run in parallel.
@@ -65,10 +65,12 @@ docs/FAQ.md             questions and answers for the owner (using chatsim) and 
 docs/ROADMAP.md         phases and tasks with acceptance criteria
 docs/LINE_PC_FORMAT.md  observed LINE PC export format
 docs/LINE_PHONE_FORMAT.md observed LINE phone export format (P8-1, importers/line_phone.py)
+docs/TELEGRAM_FORMAT.md expected Telegram Desktop JSON format (P8-3, importers/telegram_json.py)
+docs/WHATSAPP_FORMAT.md expected WhatsApp text format, Android and iPhone (P8-3, importers/whatsapp_txt.py)
 docs/TRAINING.md        (P5) fine-tuning: toolchain, pinned versions, recipe, serving with Ollama, checklist for the training PC
 src/chatsim/
   models.py             Message, Turn, Exchange
-  importers/            one module per chat app (line_pc.py, line_phone.py) + registry (base.py = contract)
+  importers/            one module per chat app (line_pc.py, line_phone.py, telegram_json.py, whatsapp_txt.py) + registry (base.py = contract)
   clean.py              redaction, seq numbering, bursts, sessions, exchanges
   store.py              the vault: persons/<id>/{person.json, messages.jsonl, datasets/, ...}
   stats.py              numbers about a chat
@@ -102,8 +104,8 @@ On a new PC run `setup.bat` first (or `python run_chatsim.py setup`); `--check` 
 
 ```
 python -m unittest discover -s tests -v                       # run the tests (from the repo root)
-python run_chatsim.py sniff FILE                              # what format is this export? (nothing saved)
-python run_chatsim.py import FILE --me "YOUR NAME" [--person ID] [--names "A,B"] [--redact standard|off] [--dry-run] [--merge] [--group]
+python run_chatsim.py sniff FILE [--date-order dmy|mdy]       # what format is this export? (nothing saved)
+python run_chatsim.py import FILE --me "YOUR NAME" [--person ID] [--names "A,B"] [--redact standard|off] [--dry-run] [--merge] [--group] [--date-order dmy|mdy]
 python run_chatsim.py persons                                 # list saved people
 python run_chatsim.py members PERSON                          # member numbers and names (group chats: for --as); shows names, for the owner
 python run_chatsim.py stats PERSON [--json]                   # numbers about one chat
@@ -161,9 +163,9 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 
 * **Message record** (`messages.jsonl`, one JSON object per line, UTF-8, `\n` endings): `{"ts":"2026-01-05T09:00","sender":"<name>","text":"<redacted text>","kind":"text|photo|sticker|video|call|file","seq":0}`.
   `ts` is local time at minute resolution. Identity key: `(ts, sender, text, seq)`. Read the file with `newline="\n"` (`store.Vault.load_messages` does), not `splitlines()`.
-* **Import pipeline** (`importing.prepare_import` + `importing.save_import`, used by `cli.cmd_import` and the window): decode -> `importers.detect().parse()` -> stop if `uncertain_names` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version; a parser of another importer gets the D36 message).
+* **Import pipeline** (`importing.prepare_import` + `importing.save_import`, used by `cli.cmd_import` and the window): decode (a zip is refused with advice) -> `importers.detect().parse(text, names, date_order)` -> stop if `uncertain_names` or `uncertain_date_order` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version; a parser of another importer gets the D36 message).
   `ParseResult.partner` (the name in a LINE phone header) gives `Sniff.suggested_me`, which `sniff` prints and the window preselects.
-* **Python API**: `importers.detect/IMPORTERS/parser_id`, `importing.sniff_file/prepare_import(group=...)/save_import`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
+* **Python API**: `importers.detect/IMPORTERS/parser_id`, `importing.sniff_file(names, date_order)/prepare_import(group=..., date_order=...)/save_import`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
   `store.Vault(root).list_persons/load_meta/load_messages/add_import(kind=...)/set_note/remove_person`, `stats.compute_stats(messages, me, other_or_members)`.
   `prompts.system_prompt(role, language, speaker)` + `prompts.context_lines(language, now, note)` (D40) make every system prompt: `simulate.build_messages` and `dataset.iter_chats(..., person, time_in_prompt)` must stay the same shape.
 * **Person** (`dataset.load_person(vault, pid, member=None)` -> `Person`): `me`, `other` (the other person, or the chosen group member; raises
@@ -255,6 +257,7 @@ Check the exact version's license when adding anything:
 | D38 | Warm-up (setting `preload`, default true): when a conversation opens (window, web page, terminal `chat`) and after a model switch, chatsim loads the models in the background while the owner types: the embedding model when the examples are found by meaning, then the chat model with a request that holds only the system prompt and writes one token, with the reply's options. A reply asked for meanwhile waits for the warm-up. A model already in memory is left alone; nothing is loaded when `keep_alive` is `0` or `preload` is false. | Without a GPU, loading the model is most of the first reply: 23.3 s without and 6.5 s with the warm-up when the owner typed for 20 s (invented data, qwen3:8b on this PC's CPU, DESIGN section 6). The reply's options avoid a second load (another `num_thread` reloads the model), and the system prompt starts every prompt of the role, so Ollama keeps what it read. Waiting keeps two requests from sharing the CPU. The setting lets the owner keep the memory free until the first message (D30). |
 | D39 | `index` saves each batch as soon as it is embedded: the newest replies of the simulated side first, the owner's (`me`) last. A stopped build (the window asks before closing; Ctrl+C; Ollama gone) keeps its work, and the next `index` goes on from there. | Embedding runs at about 5-9 texts per second on this PC's CPU (batch size and thread count made no difference), so a long chat takes about an hour; before, everything was written at the end and a stop lost it all. The newest replies are the most useful examples, and "simulate them" is the core mode (D1). |
 | D40 | Context lines after the system prompt, the same at chat time and in the datasets: the date and time (setting `time_in_prompt`, default true; fixed with the examples when they are kept per conversation; evaluation uses the held-out reply's time, datasets each reply's time) and the owner's note about the chat (`chatsim note`, Person > Note about this person…; `person.json` `"note"`, at most 500 characters; travels in packs; a pack merge takes it only when this PC has none). "Another reply" uses the temperature + 0.2 (at most 1.5). | The three small ideas of DESIGN section 6, built when the owner asked for everything that remains. Replies should fit the time of day and the relationship; the owner knows things the chat does not show. The time is fixed with the examples so that Ollama's prompt cache keeps working without a GPU (D24), and it goes after the system prompt so that the warm-up's prefix stays valid (D38). Datasets carry the same lines because a fine-tuned model must see the prompt it was trained with (D22). A slightly higher temperature makes a second answer differ more from the first. |
+| D41 | Telegram and WhatsApp importers (P8-3): Telegram Desktop's JSON export of one chat (`result.json`; a whole-account export is refused with advice) and WhatsApp's text export (Android and iPhone, English phone settings). Both follow the LINE rules: notices, service lines and forwarded or deleted messages are skipped and counted by type; non-text content keeps a kind (photo, sticker, video, call, file); a caption becomes a text message after its media. WhatsApp's date order (day or month first) is decided from the file (a number above 12, else the order in which the dates go forward); when both orders fit, `import` stops until `--date-order dmy|mdy` (the window asks), and the order is recorded with the import. The iPhone's invisible mark (U+200E) tells lines WhatsApp wrote from typed ones. A zip file is refused with advice to unzip it. | The roadmap's plan for P8-3. Built from the layouts the apps are known to write, without an export from the owner, so the first real export of each is checked with `sniff` and `import --dry-run`. Asking for the date order follows D16: a wrong guess would put every message on a wrong date, which spoils the time split and the de-duplication key. A caption is typed text, and LINE exports show text and photos as separate messages, so the person's words are kept the same way. |
 
 ## 10. Open questions for the owner
 
@@ -287,6 +290,17 @@ Check the exact version's license when adding anything:
 4. If you must stop in the middle, write down exactly where you are in the handoff log (files touched, what works, what does not).
 
 ## 12. Handoff log (newest first)
+
+* **2027-01-01, Claude (sixth session, part 4): Telegram and WhatsApp importers (P8-3, D41).**
+  * `importers/telegram_json.py` (Telegram Desktop, one chat's `result.json`) and `importers/whatsapp_txt.py` (Android and iPhone layouts,
+    English settings); the formats, with invented examples, are in `docs/TELEGRAM_FORMAT.md` and `docs/WHATSAPP_FORMAT.md`.
+  * Contract: `parse(text, names, date_order)` (the LINE importers ignore `date_order`); `ParseResult.date_order` and
+    `uncertain_date_order`; `sniff`/`import --date-order dmy|mdy`; in the window two buttons appear when a file fits both orders;
+    `read_export` refuses a zip file with advice; the order is recorded in `person.json` (`imports[].date_order`).
+  * Tests: `tests/test_telegram.py` and `tests/test_whatsapp.py` (46) and a window test; 377 tests green with the system Python
+    (10 pack tests skipped). By hand: `sniff`, `import` and `import --group --dry-run` on the invented samples (counts and names only).
+  * Not known yet: real exports. The owner checks one of each with `sniff` and `import --dry-run`. A WhatsApp phone set to Chinese writes
+    another layout: a short sample with names and text changed is needed (like P8-2).
 
 * **2027-01-01, Claude (sixth session, part 3): date and time, the owner's note, Another reply (D40).**
   The three small ideas of DESIGN section 6, built as part of "everything that remains":

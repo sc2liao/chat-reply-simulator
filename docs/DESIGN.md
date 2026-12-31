@@ -1,13 +1,14 @@
 # DESIGN
 
 Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`), P7 (local web page, desktop window with
-model management), P8-1 (LINE phone importer) and P8-4 (group chats, section 18) are implemented and tested.
+model management), P8-1 (LINE phone importer), P8-3 (Telegram and WhatsApp importers, section 19) and P8-4 (group chats, section 18)
+are implemented and tested.
 P5 (fine-tuning; toolchain and recipe in `docs/TRAINING.md`) is design only; the rest of P8 is described in `docs/ROADMAP.md`.
 How data moves from an export to a reply, with every file's format: `docs/DATA_FLOW.md`. Keep this file true. When a decision changes, edit it here and add a line to the decision log in `AGENTS.md`.
 
 ## 1. What the program does
 
-1. **Import** a chat export (LINE PC first) and save it as a *person* in a private folder, the vault.
+1. **Import** a chat export (LINE for PC or phone, Telegram, WhatsApp; section 19) and save it as a *person* in a private folder, the vault.
 2. **Simulate**: pick a saved person, type a message, get the reply that person would plausibly send (core mode).
    A switch can flip the direction ("suggest my own reply", secondary). Later: ask questions about a chat, chat statistics.
 3. Run on several Windows PCs with different hardware (different chat model per PC), keep private data out of git,
@@ -465,3 +466,27 @@ A group chat is saved like a person, with `"kind": "group"` in `person.json`. Ch
   other notices. Their exact form in both exports is not confirmed yet: a group sample with names and text changed is wanted (Q2).
 * Not built: simulating the whole group (who writes next, and what). The owner can ask for it later; the speaker keys already allow it.
 
+## 19. Importers (`importers/`; P1, P8-1, P8-3)
+
+One module per app, registered in `importers/__init__.py`. `detect` asks every importer's `sniff` for a score from 0 to 1 and takes the
+highest (at least 0.5). `parse(text, names, date_order)` returns a `ParseResult`: messages, participants, skipped notices by type, warnings
+(never message text), `partner` (the chat's name when the file has one), `uncertain_names`, `date_order` and `uncertain_date_order`.
+
+| Importer | File | Names | Dates | Format document |
+|---|---|---|---|---|
+| `line_pc` | LINE for PC, Save chat (`.txt`) | a space ends a name, so a name with a space may be cut: `--names` (D16) | day lines with the English weekday (D14) | `docs/LINE_PC_FORMAT.md` |
+| `line_phone` | LINE on a phone, Export chat history (`.txt`) | between tabs, exact | day lines with the Chinese weekday | `docs/LINE_PHONE_FORMAT.md` |
+| `telegram_json` | Telegram Desktop, one chat, Machine-readable JSON (`result.json`) | `from`, exact | ISO date and time, local | `docs/TELEGRAM_FORMAT.md` |
+| `whatsapp_txt` | WhatsApp on a phone, Export chat (`.txt`; unzip first) | ends at `: ` | day or month first: from the file, else `--date-order` (D41) | `docs/WHATSAPP_FORMAT.md` |
+
+Rules every importer follows:
+* Notices that nobody typed (unsent or deleted messages, gifts, payments, group changes, forwarded messages) are skipped and counted by
+  type (D18). Non-text content keeps a kind (photo, sticker, video, call, file) and is shown as a tag in prompts and datasets.
+* Times are local and cut to the minute; `seq` numbers repeats in one minute (D7). A caption becomes a text message after its media.
+* Each importer has a `version`, recorded as `parser` in `person.json` (D15); a person comes from one kind of export (D36).
+* Whatever cannot be decided safely stops the import with advice instead of guessing: names cut at a space (`--names`), a date order
+  that fits both ways (`--date-order`), a whole-account Telegram export, a zip file.
+
+Adding an app: a module with `name`, `version`, `sniff` and `parse`; invented samples in `tests/samples.py`; a format document; tests that
+the new importer gives 0 to the other formats and the others give 0 to it (`tests/test_telegram.py` and `tests/test_whatsapp.py` show how);
+the importer's name in the window's `FORMAT_NAMES` (`gui.py`).

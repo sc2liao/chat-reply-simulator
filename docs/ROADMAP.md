@@ -160,7 +160,7 @@ downloads and removals only after a question; closing frees only chatsim's model
 |---|---|
 | P8-1 | LINE phone export importer (`importers/line_phone.py`, parser `line_phone-v1`). Moved to a later phase by the owner (2026-12-31); a sample came on 2027-01-01 (Traditional Chinese interface) and the format is in `docs/LINE_PHONE_FORMAT.md`. **DONE (2027-01-01)**; the rules marked *expected* there are built as written and are checked with the next sample. |
 | P8-2 | LINE PC export in other interface languages (Chinese): needs a sample. |
-| P8-3 | Telegram JSON (`result.json`) and WhatsApp `.txt` importers. |
+| P8-3 | Telegram JSON (`result.json`) and WhatsApp `.txt` importers. **DONE (2027-01-01)**, D41; formats in `docs/TELEGRAM_FORMAT.md` and `docs/WHATSAPP_FORMAT.md`. The owner checks one real export of each with `sniff` and `import --dry-run`. |
 | P8-4 | Group chats: more than two participants; "simulate member X" with the others as context. **DONE (2027-01-01)**, D37, DESIGN section 18. Whole-group simulation (who writes next) is not built. |
 | P8-5 | "Ask the chat": questions answered from a person's history using the retrieval index; chat insights. |
 | P8-6 | Linux check: paths, `nvidia-smi`, run the tests on Linux. Needs a Linux PC, or WSL on Windows (new software: the owner's OK first). |
@@ -179,7 +179,8 @@ Details (written 2027-01-01, before any code; adjust them while building):
   a LINE PC file is not taken by this importer, and the other way round; the owner checks one real export with `sniff` and `import --dry-run`
   (counts only).
 
-**P8-3 Telegram** (`importers/telegram_json.py`)
+**P8-3 Telegram** (`importers/telegram_json.py`; DONE 2027-01-01, as planned below, plus: a caption becomes a text message after its media; a
+missing writer is `Deleted Account`; two accounts with one name give a warning; the chat's `name` is used like the LINE phone header)
 * Source: Telegram Desktop, "Export chat history" of one chat, format "Machine-readable JSON": the file `result.json` (media folders are ignored).
   A whole-account export (a `chats.list`) is refused with a message that says to export one chat.
 * Fields: `type` (`message` or `service`), `date` (local time, cut to the minute; `seq` keeps repeats in the same minute), `from`, `text` (a string,
@@ -189,7 +190,10 @@ Details (written 2027-01-01, before any code; adjust them while building):
   events counted by `action`; forwarded messages are skipped and counted (`forwarded`), because nobody in the chat typed them (like D18).
 * `sniff`: a JSON object with a `messages` list whose items have `type` and `date`. Names come whole from `from`, so D16 never applies.
 
-**P8-3 WhatsApp** (`importers/whatsapp_txt.py`)
+**P8-3 WhatsApp** (`importers/whatsapp_txt.py`; DONE 2027-01-01, as planned below, plus: when no number is above 12, the order in which the
+dates go forward decides before the owner is asked; the window asks with two buttons; exports with media are read too (file names give the
+kind); iPhone lines with the invisible mark are notices unless they are media or calls; the iPhone's encryption notice gives the chat's name;
+a zip file is refused with advice)
 * Source: "Export chat", "Without media": a `.txt` file (some phones put it in a zip: unzip first).
 * Line layouts: Android `5/1/26, 21:05 - Name: text`, iOS `[5/1/26, 21:05:30] Name: text`; a line without this header continues the previous message.
   Remove the invisible marks U+200E and U+202F before matching, and the suffix `<This message was edited>`.

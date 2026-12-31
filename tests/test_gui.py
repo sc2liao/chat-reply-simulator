@@ -22,7 +22,7 @@ from chatsim.importing import prepare_import, save_import
 from chatsim.runtime import uses_index
 from chatsim.settings import load_overrides, set_value
 from chatsim.store import Vault, slugify
-from samples import GROUP_MEMBERS, ME, OTHER, synthetic_line_pc, synthetic_line_pc_group
+from samples import GROUP_MEMBERS, ME, OTHER, SAMPLE_WHATSAPP_AMBIGUOUS, synthetic_line_pc, synthetic_line_pc_group
 from stub_ollama import StubOllama
 
 try:
@@ -164,6 +164,30 @@ class GuiTests(unittest.TestCase):
         self.pump(lambda: any(uses_index(n) for n in app.notes))          # the conversation now uses the index
         self.assertEqual(app._search_text(), "Examples are found by meaning (index)")
         dialog.destroy()
+        self.assertEqual(self.errors, [])
+
+    def test_import_dialog_asks_for_the_date_order(self):
+        unclear = self.dir / "whatsapp.txt"
+        unclear.write_text(SAMPLE_WHATSAPP_AMBIGUOUS, encoding="utf-8")
+        app = self.make_app(imported=False)
+        self.pump(lambda: app.overview)
+        dialog = app.open_import(unclear)
+        dialog.withdraw()
+        self.pump(lambda: dialog.sniffed is not None)
+        self.assertTrue(dialog.order_frame.winfo_manager())           # the file fits both orders: ask
+        self.assertEqual(dialog.me_frame.winfo_children(), [])         # the names come after the answer
+        first = dialog.sniffed
+        dialog.order_var.set("mdy")
+        dialog.read_with_order()
+        self.pump(lambda: dialog.sniffed is not first)
+        self.assertFalse(dialog.order_frame.winfo_manager())
+        self.assertIn("WhatsApp chat", dialog.detect_label.cget("text"))
+        dialog.me_var.set(ME)
+        dialog._me_changed()
+        dialog.do_import()
+        self.pump(lambda: dialog.done)
+        dialog.destroy()
+        self.assertEqual(self.vault.load_messages(slugify(OTHER))[0].ts, "2026-01-02T10:00")    # month first
         self.assertEqual(self.errors, [])
 
     def test_group_chat_import_and_member_box(self):

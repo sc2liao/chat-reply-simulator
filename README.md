@@ -1,7 +1,8 @@
 # chatsim - chat-reply simulator
 
 Reads a chat export, saves the other person, and simulates how they would reply, with a local AI model (Ollama) on your own PC.
-**Status:** setup and uninstall scripts, importing (LINE PC and phone exports, chats of two and group chats), saving people, chat statistics,
+**Status:** setup and uninstall scripts, importing (LINE PC and phone exports, Telegram and WhatsApp exports, chats of two and group chats),
+saving people, chat statistics,
 simulated chat (desktop window, web page and terminal), changing the model while it runs, example search, evaluation, per-PC settings and
 encrypted packs to move people to another PC work.
 Fine-tuning comes next (see `docs/ROADMAP.md`; the plan is in `docs/TRAINING.md`).
@@ -14,11 +15,15 @@ How the data moves from an export to a reply, with every file's format: `docs/DA
 2. Double-click `setup.bat` (or run it in a terminal). It checks this PC (RAM, GPU, disk), picks the chat model that fits, and
    offers to install what is missing: a private Python environment (`.venv`), Ollama and the models. It asks before every change;
    `setup.bat --check` only reports. Run it again at any time: it only does what is still missing.
-3. Export the chat as a `.txt` file, from the phone or the PC. **Phone** (LINE in Traditional Chinese; usually the whole history): open the chat,
+3. Export the chat, from the phone or the PC. **Phone** (LINE in Traditional Chinese; usually the whole history): open the chat,
    its menu (top right), **設定**, **傳送聊天記錄**, save the file and copy it to the PC with a cable or USB drive. **PC** (LINE in English): open the
    chat, the chat menu (top right), **Save chat**; scroll up first, because only loaded messages are saved. Keep the `.txt` file **outside this
-   folder** (it is private). Details: `docs/LINE_PHONE_FORMAT.md`, `docs/LINE_PC_FORMAT.md`.
-4. Double-click `chatsim-gui.bat`. The chatsim window opens. Click **Import chat…**, choose the `.txt` file, choose which name is you, and click
+   folder** (it is private; the same for every export below). Details: `docs/LINE_PHONE_FORMAT.md`, `docs/LINE_PC_FORMAT.md`.
+   **Telegram** (Telegram Desktop on the PC): open the chat, its menu (three dots), **Export chat history**, untick the media, format
+   **Machine-readable JSON**; import the `result.json` it writes. **WhatsApp** (phone): open the chat, menu > More > **Export chat** (iPhone:
+   tap the name > Export Chat), **Without media**; keep the file on the phone (for example Save to Files), copy it with a cable, and unzip it if
+   it is a zip. Details: `docs/TELEGRAM_FORMAT.md`, `docs/WHATSAPP_FORMAT.md`.
+4. Double-click `chatsim-gui.bat`. The chatsim window opens. Click **Import chat…**, choose the export file, choose which name is you, and click
    **Import**. The window then builds the example index (it offers to download the example search model first if it is missing). Choose the person
    on the left and type. For a desktop icon, make a shortcut to `chatsim-gui.bat` (in the shortcut's properties, "Run: Minimized" hides the short
    black flash at start).
@@ -32,15 +37,19 @@ chatsim.bat index PERSON
 chatsim.bat gui
 ```
 
-`sniff` shows which names the file contains, so you know what to pass to `--me` (for a phone export it also says which name is probably you). `import` saves the other person under an id made from their name
+`sniff` shows which names the file contains, so you know what to pass to `--me` (for a LINE phone, Telegram or iPhone WhatsApp export it also
+says which name is probably you). `import` saves the other person under an id made from their name
 (`chatsim.bat persons` lists them). `index` makes the example search understand meaning, not only shared words; run it again after each import.
 `gui` opens the window (`ui` opens a chat page in your browser instead).
 
 On Linux use `./setup.sh` and `python3 run_chatsim.py ...` instead of `chatsim.bat ...` (the window needs `sudo apt install python3-tk` on Debian/Ubuntu).
 
 Importing a newer or overlapping export of the same chat later adds only the new messages. A person comes from one kind of export: a phone export
-cannot be added to a person saved from a PC export (or the other way round); `import` explains what to do (decision D36).
+cannot be added to a person saved from a PC export (or the other way round), and the same holds for Telegram and WhatsApp; `import` explains
+what to do (decision D36).
 If a name contains a space, `sniff` warns and `import` stops: add `--names "Name One,Name Two"` with both full names.
+A WhatsApp file does not say whether `5/1/26` is 5 January or May 1. chatsim works it out from the file; when a short file fits both, it asks:
+add `--date-order dmy` (your phone writes 31/1/26) or `--date-order mdy` (1/31/26); the window shows two buttons.
 
 **Group chats.** A file in which more than two people wrote is a group chat. In the window, "A group chat" is ticked by itself; give the group an id
 (for example `family`) unless the phone export's header already names it. In a terminal: `chatsim.bat import FILE --me "YOUR NAME" --group --person family`.

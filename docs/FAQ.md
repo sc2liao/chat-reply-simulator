@@ -15,6 +15,20 @@ The phone export usually holds the whole history; the PC export holds only what 
 a person saved from a PC export does not take a phone export (decision D36). To switch, import the phone export as a new person
 (`--person NEW_ID`), compare the two with `chatsim stats`, and remove the old one.
 
+**Which chat apps can I import?**
+LINE (the PC program's "Save chat" and the phone's 傳送聊天記錄), Telegram (Telegram Desktop, "Export chat history" of one chat as
+"Machine-readable JSON": import `result.json`) and WhatsApp (the phone's "Export chat", without media; unzip it if it is a zip). How to make
+each file: `README.md` step 3; the details: `docs/LINE_PC_FORMAT.md`, `docs/LINE_PHONE_FORMAT.md`, `docs/TELEGRAM_FORMAT.md`,
+`docs/WHATSAPP_FORMAT.md`. Telegram and WhatsApp were built from the apps' known layouts: run `chatsim sniff FILE` on your first export and
+check the counts. A WhatsApp phone set to Chinese writes another layout that chatsim does not read yet: send a short sample with the names
+and the text changed. Each person comes from one app (decision D36).
+
+**WhatsApp: the import asks whether the date is day first or month first. Why?**
+`5/1/26` is 5 January on some phones and May 1 on others, and the file does not say which. chatsim decides from the file (a day above 12,
+or the order in which the dates go forward). Only a short chat in which every day is 12 or less fits both: then answer once. Look at how your
+phone writes today's date, or at a message whose day you remember. In the window, click the matching button and Read again; in a terminal,
+add `--date-order dmy` (31/1/26) or `--date-order mdy` (1/31/26).
+
 **How do I add newer messages later?**
 Export the chat again and import it into the same person. Only new messages are added; the rest is recognised as already saved.
 Then run Build index (window) or `chatsim index PERSON` again.
@@ -108,10 +122,13 @@ You do not: the owner runs `chatsim sniff FILE` and `chatsim import FILE --me NA
 shares what they choose (question Q7).
 
 **How do I add an importer (another chat app)?**
-1. `src/chatsim/importers/<app>.py`: a class with `name`, `version`, `sniff(text) -> float`, `parse(text, names=None) -> ParseResult`
-   (contract: `importers/base.py`). Skip and count notices nobody typed; keep `kind` values from `models.KINDS`.
-2. Register it in `importers/__init__.py`.
-3. Invented samples in `tests/samples.py`, tests in `tests/test_<app>.py` (sniff does not take the other formats; parse; import).
+1. `src/chatsim/importers/<app>.py`: a class with `name`, `version`, `sniff(text) -> float`,
+   `parse(text, names=None, date_order=None) -> ParseResult` (contract: `importers/base.py`; ignore the arguments you do not need).
+   Skip and count notices nobody typed; keep `kind` values from `models.KINDS`. When something cannot be decided safely, set a flag the
+   import stops on (`uncertain_names`, `uncertain_date_order`) instead of guessing. DESIGN section 19 lists the rules all importers follow.
+2. Register it in `importers/__init__.py`, and add its display name to `FORMAT_NAMES` in `gui.py`.
+3. Invented samples in `tests/samples.py`, tests in `tests/test_<app>.py` (sniff does not take the other formats and the others do not take
+   it; parse; import; CLI output without message text). `tests/test_telegram.py` and `tests/test_whatsapp.py` are short examples.
 4. A format document in `docs/` and a line in the roadmap and the status board.
 
 **I changed how messages are read or redacted. What else?**

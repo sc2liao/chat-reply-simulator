@@ -6,10 +6,14 @@ from typing import Dict
 from .base import Importer, ImporterError, ParseResult
 from .line_pc import LinePcImporter
 from .line_phone import LinePhoneImporter
+from .telegram_json import TelegramJsonImporter
+from .whatsapp_txt import WhatsAppTxtImporter
 
 IMPORTERS: Dict[str, Importer] = {
     LinePcImporter.name: LinePcImporter(),
     LinePhoneImporter.name: LinePhoneImporter(),
+    TelegramJsonImporter.name: TelegramJsonImporter(),
+    WhatsAppTxtImporter.name: WhatsAppTxtImporter(),
 }
 
 DETECT_THRESHOLD = 0.5

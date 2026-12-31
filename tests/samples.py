@@ -166,3 +166,141 @@ SAMPLE_LINE_PHONE_GROUP = (
     "10:05\t大雄\t大家好\n"
     "10:06\t小明\t歡迎！\n"
 )
+
+
+# ---------------------------------------------------------------- Telegram and WhatsApp (P8-3), all invented
+import json as _json
+
+
+def _telegram(name, chat_type, messages):
+    return _json.dumps({"name": name, "type": chat_type, "id": 1000001, "messages": messages},
+                       ensure_ascii=False, indent=1)
+
+
+# Telegram Desktop result.json of one chat (docs/TELEGRAM_FORMAT.md). 14 messages after parsing: a link inside
+# a list of text pieces, a photo with a caption (two messages), a sticker (its emoji is not text), a voice message,
+# a round video, a call (service phone_call), a message of several lines that was edited, two identical "ok" in
+# one minute, a location, an empty message, bold text pieces; 2 skipped: a forwarded message and a pinned notice.
+SAMPLE_TELEGRAM = _telegram(OTHER, "personal_chat", [
+    {"id": 1, "type": "message", "date": "2026-01-05T09:00:12", "from": ME, "from_id": "user1", "text": "早安"},
+    {"id": 2, "type": "message", "date": "2026-01-05T09:01:05", "from": OTHER, "from_id": "user2",
+     "text": ["看這個 ", {"type": "link", "text": "https://example.com/a"}]},
+    {"id": 3, "type": "message", "date": "2026-01-05T09:01:40", "from": OTHER, "from_id": "user2",
+     "photo": "photos/photo_1@05-01-2026_09-01-40.jpg", "width": 800, "height": 600, "text": "海邊"},
+    {"id": 4, "type": "message", "date": "2026-01-05T09:02:00", "from": ME, "from_id": "user1",
+     "file": "stickers/sticker.webp", "media_type": "sticker", "sticker_emoji": "😂", "text": ""},
+    {"id": 5, "type": "message", "date": "2026-01-05T09:03:00", "from": OTHER, "from_id": "user2",
+     "file": "voice_messages/audio_1.ogg", "media_type": "voice_message", "duration_seconds": 3, "text": ""},
+    {"id": 6, "type": "message", "date": "2026-01-05T09:04:00", "from": ME, "from_id": "user1",
+     "file": "round_video_messages/file_1.mp4", "media_type": "video_message", "text": ""},
+    {"id": 7, "type": "service", "date": "2026-01-05T09:05:00", "actor": ME, "actor_id": "user1",
+     "action": "phone_call", "duration_seconds": 42, "discard_reason": "hangup", "text": ""},
+    {"id": 8, "type": "service", "date": "2026-01-05T09:06:00", "actor": OTHER, "actor_id": "user2",
+     "action": "pin_message", "message_id": 1, "text": ""},
+    {"id": 9, "type": "message", "date": "2026-01-05T09:07:00", "from": OTHER, "from_id": "user2",
+     "forwarded_from": "某個頻道", "text": "轉傳的文字"},
+    {"id": 10, "type": "message", "date": "2026-01-05T09:08:00", "edited": "2026-01-05T09:09:00", "from": ME,
+     "from_id": "user1", "text": MULTILINE_TEXT},
+    {"id": 11, "type": "message", "date": "2026-01-06T20:30:00", "from": OTHER, "from_id": "user2", "text": "ok"},
+    {"id": 12, "type": "message", "date": "2026-01-06T20:30:30", "from": OTHER, "from_id": "user2", "text": "ok"},
+    {"id": 13, "type": "message", "date": "2026-01-06T20:31:00", "from": ME, "from_id": "user1",
+     "location_information": {"latitude": 25.0, "longitude": 121.5}, "text": ""},
+    {"id": 14, "type": "message", "date": "2026-01-06T20:32:00", "from": OTHER, "from_id": "user2", "text": ""},
+    {"id": 15, "type": "message", "date": "2026-01-06T20:33:00", "from": ME, "from_id": "user1",
+     "text": [{"type": "bold", "text": "好"}, "喔"]},
+])
+
+# A Telegram group: the chat's name is the group's name; 5 messages from 4 people, 1 notice (members invited).
+SAMPLE_TELEGRAM_GROUP = _telegram("週末小組", "private_supergroup", [
+    {"id": 1, "type": "service", "date": "2026-02-07T09:59:00", "actor": ME, "actor_id": "user1",
+     "action": "invite_members", "members": [OTHER], "text": ""},
+    {"id": 2, "type": "message", "date": "2026-02-07T10:00:00", "from": ME, "from_id": "user1", "text": "早安各位"},
+    {"id": 3, "type": "message", "date": "2026-02-07T10:01:00", "from": OTHER, "from_id": "user2", "text": "早～"},
+    {"id": 4, "type": "message", "date": "2026-02-07T10:02:00", "from": "阿美", "from_id": "user3", "text": "今天去哪？"},
+    {"id": 5, "type": "message", "date": "2026-02-07T10:05:00", "from": "大雄", "from_id": "user4", "text": "大家好"},
+    {"id": 6, "type": "message", "date": "2026-02-07T10:06:00", "from": ME, "from_id": "user1", "text": "歡迎！"},
+])
+
+# "Export Telegram data" of a whole account: many chats under "chats"; chatsim refuses it.
+SAMPLE_TELEGRAM_ACCOUNT = _json.dumps({
+    "about": "Here is the data you requested.",
+    "personal_information": {"first_name": ME},
+    "chats": {"about": "This page lists all chats from this export.",
+              "list": [_json.loads(SAMPLE_TELEGRAM)]},
+}, ensure_ascii=False, indent=1)
+
+# WhatsApp on Android, 24-hour time, day first (13/01 decides). 10 messages: media without the file, a message of
+# several lines, an edited message, a location, a photo with its file and a caption (two messages), two "ok" in
+# one minute; 2 skipped: the encryption notice (no name) and a deleted message.
+SAMPLE_WHATSAPP_ANDROID = (
+    "13/01/2026, 20:59 - Messages and calls are end-to-end encrypted. No one outside of this chat, not even "
+    "WhatsApp, can read or listen to them. Tap to learn more.\n"
+    f"13/01/2026, 21:00 - {ME}: 早安\n"
+    f"13/01/2026, 21:01 - {OTHER}: <Media omitted>\n"
+    f"13/01/2026, 21:01 - {OTHER}: 今天要幹嘛\n"
+    f"13/01/2026, 21:05 - {ME}: 第一行\n第二行\n\n第四行\n"
+    f"13/01/2026, 21:06 - {OTHER}: This message was deleted\n"
+    f"13/01/2026, 21:07 - {ME}: 改過的訊息 <This message was edited>\n"
+    f"14/01/2026, 08:30 - {OTHER}: location: https://maps.google.com/?q=25.03,121.56\n"
+    f"14/01/2026, 08:31 - {ME}: IMG-20260114-WA0001.jpg (file attached)\n早餐\n"
+    f"14/01/2026, 08:32 - {OTHER}: ok\n"
+    f"14/01/2026, 08:32 - {OTHER}: ok\n"
+)
+
+# WhatsApp on Android in the US: month first (1/13 decides), 12-hour time with a narrow space before AM/PM.
+SAMPLE_WHATSAPP_US = (
+    f"1/13/26, 9:00\u202fPM - {ME}: 晚安\n"
+    f"1/13/26, 9:01\u202fPM - {OTHER}: 晚安～\n"
+    f"1/14/26, 12:05\u202fAM - {ME}: 還沒睡\n"
+    f"1/14/26, 12:30\u202fPM - {OTHER}: 午餐\n"
+)
+
+# WhatsApp on an iPhone: seconds, brackets, and the invisible mark U+200E before lines WhatsApp wrote. The
+# encryption notice is written under the chat's name (the other person). 7 messages: a photo, a sticker, a
+# document, a missed call, an edited message; 2 skipped: the encryption notice and a deleted message.
+SAMPLE_WHATSAPP_IOS = (
+    f"\u200e[5/1/26, 21:00:00] {OTHER}: \u200eMessages and calls are end-to-end encrypted. No one outside of this "
+    "chat, not even WhatsApp, can read or listen to them.\n"
+    f"[5/1/26, 21:00:10] {ME}: 嗨\n"
+    f"\u200e[5/1/26, 21:01:00] {OTHER}: \u200eimage omitted\n"
+    f"\u200e[5/1/26, 21:01:30] {OTHER}: \u200esticker omitted\n"
+    f"\u200e[5/1/26, 21:02:00] {ME}: \u200enotes.pdf \u2022 \u200e2 pages \u200edocument omitted\n"
+    f"\u200e[5/1/26, 21:03:00] {OTHER}: \u200eMissed voice call\n"
+    f"\u200e[5/1/26, 21:04:00] {ME}: \u200eYou deleted this message.\n"
+    f"[5/1/26, 21:05:00] {OTHER}: 好喔 \u200e<This message was edited>\n"
+    f"[17/1/26, 9:00:00] {ME}: 早\n"
+)
+
+# Every day is 12 or less and the dates go forward both ways (1 February and 3 February, or 2 January and
+# 2 March): only the owner can tell (--date-order).
+SAMPLE_WHATSAPP_AMBIGUOUS = (
+    f"1/2/26, 10:00 - {ME}: 早安\n"
+    f"1/2/26, 10:01 - {OTHER}: 早\n"
+    f"3/2/26, 18:00 - {ME}: 下班了\n"
+    f"3/2/26, 18:05 - {OTHER}: 辛苦了\n"
+)
+
+# A WhatsApp group on Android: 3 notices without a name (one has ": " inside a quoted subject); 5 messages from 4 people.
+SAMPLE_WHATSAPP_GROUP = (
+    f"5/1/26, 20:00 - {ME} created group \"週末小組\"\n"
+    f"5/1/26, 20:00 - {ME} added {OTHER}, 阿美 and 大雄\n"
+    f"5/1/26, 20:01 - {ME}: 早安各位\n"
+    f"5/1/26, 20:02 - {OTHER}: 早～\n"
+    "5/1/26, 20:03 - 阿美 changed the subject from \"週末小組\" to \"週末小組: 爬山\"\n"
+    "5/1/26, 20:04 - 阿美: 今天去哪？\n"
+    "5/1/26, 20:05 - 大雄: 大家好\n"
+    f"13/1/26, 20:06 - {ME}: 歡迎！\n"
+)
+
+# The same group from an iPhone: notices come under the group's name with the invisible mark, so the group's
+# name is the chat's name and never a member. 4 messages from 4 people.
+SAMPLE_WHATSAPP_IOS_GROUP = (
+    "\u200e[5/1/26, 20:00:00] 週末小組: \u200eMessages and calls are end-to-end encrypted. No one outside of this "
+    "chat, not even WhatsApp, can read or listen to them.\n"
+    f"\u200e[5/1/26, 20:00:00] 週末小組: \u200e{ME} created group \u201c週末小組\u201d\n"
+    f"\u200e[5/1/26, 20:00:01] 週末小組: \u200e{ME} added {OTHER}\n"
+    f"[5/1/26, 20:01:00] {ME}: 早安\n"
+    f"[5/1/26, 20:02:00] {OTHER}: 早\n"
+    "[5/1/26, 20:03:00] 阿美: 今天去哪？\n"
+    "[13/1/26, 20:03:00] 大雄: 大家好\n"
+)

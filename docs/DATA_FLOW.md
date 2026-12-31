@@ -7,7 +7,7 @@ chat in `tests/samples.py` (rule 1: no real chat text in the repository).
 Short version:
 
 ```
- LINE export (.txt, the owner's original, never changed)
+ chat export (LINE .txt, Telegram result.json, WhatsApp .txt; the owner's original, never changed)
    |  chatsim import            importers/ -> clean.py -> store.py
    v
  <vault>/persons/<id>/person.json + messages.jsonl          (the saved chat, redacted)
@@ -25,8 +25,8 @@ Short version:
 
 | | |
 |---|---|
-| Made by | the owner, in LINE: PC "Save chat" or phone 設定 > 傳送聊天記錄 (README step 3) |
-| Format | UTF-8 text. LINE PC: `docs/LINE_PC_FORMAT.md`; LINE phone: `docs/LINE_PHONE_FORMAT.md` |
+| Made by | the owner: LINE PC "Save chat" or phone 設定 > 傳送聊天記錄 (README step 3); Telegram Desktop "Export chat history" as JSON; WhatsApp "Export chat" |
+| Format | UTF-8 text. LINE PC: `docs/LINE_PC_FORMAT.md`; LINE phone: `docs/LINE_PHONE_FORMAT.md`; Telegram: `docs/TELEGRAM_FORMAT.md`; WhatsApp: `docs/WHATSAPP_FORMAT.md` (DESIGN section 19 compares them) |
 | Rule | It is the owner's original: never changed, never copied into the vault or the repository (rules 1 and 9) |
 
 Two invented lines in the LINE PC format (a day line, then `time name text`):
@@ -40,7 +40,8 @@ Two invented lines in the LINE PC format (a day line, then `time name text`):
 
 ## 2. Parsing (`chatsim import`, `importers/`)
 
-`importing.read_export` decodes the file (UTF-8 with or without BOM, or UTF-16). `importers.detect` asks every importer for a score
+`importing.read_export` decodes the file (UTF-8 with or without BOM, or UTF-16; a zip file is refused with advice to unzip it).
+`importers.detect` asks every importer for a score
 (`sniff`) and takes the best one; `parse` returns a `ParseResult` (`importers/base.py`):
 
 | Field | Meaning |
@@ -50,9 +51,10 @@ Two invented lines in the LINE PC format (a day line, then `time name text`):
 | `system_events`, `events` | notices nobody typed (unsent, gift, call notices...), skipped and counted by type (D18) |
 | `warnings` | counts only, never text |
 | `uncertain_names` | names that may be cut at a space: the import stops until `--names` is given (D16) |
-| `partner` | the chat's name in the file's header (phone export): the other person, or the group |
+| `partner` | the chat's name when the file has one (LINE phone header, Telegram `name`, WhatsApp iPhone encryption notice): the other person, or the group |
+| `date_order`, `uncertain_date_order` | WhatsApp: how dates were read (`dmy`, `mdy`, `ymd`); when the file fits both day first and month first, the import stops until `--date-order` is given (D41) |
 
-Each importer has a `version`; the saved chat records `parser` (`line_pc-v3`, `line_phone-v1`) so a later import with another parser
+Each importer has a `version`; the saved chat records `parser` (`line_pc-v3`, `line_phone-v1`, `telegram_json-v1`, `whatsapp_txt-v1`) so a later import with another parser
 version is refused instead of creating duplicates (D15).
 
 ## 3. Cleaning (`importing.prepare_import`, `clean.py`)
@@ -111,6 +113,7 @@ Default `%LOCALAPPDATA%\chatsim` (Windows) or `~/.local/share/chatsim` (Linux); 
 
 A group chat (D37) adds `"kind": "group"`; `display_name` is then the group's name or id, and `participants` grows when a later export
 brings new members (added at the end). `"note"` holds the owner's note about the chat when there is one (`chatsim note`, D40).
+An import of a WhatsApp export also records `"date_order"` (`dmy`, `mdy` or `ymd`) in its `imports` entry (D41).
 The saved file never holds the raw export, only redacted messages (D6).
 
 ## 5. Turns, sessions and exchanges (in memory, `clean.py`, `dataset.Person.exchanges`)

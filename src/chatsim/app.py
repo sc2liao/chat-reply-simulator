@@ -219,13 +219,14 @@ class Core:
         return person.speaker_labels(labels(person.language()))
 
     # ------------------------------------------------------------ import and index
-    def sniff(self, path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
-        return sniff_file(Path(path), names=names)
+    def sniff(self, path: Path, names: Optional[Sequence[str]] = None, date_order: Optional[str] = None) -> Sniff:
+        return sniff_file(Path(path), names=names, date_order=date_order)
 
     def prepare_import(self, path: Path, me: str, person: Optional[str] = None,
                        names: Optional[Sequence[str]] = None, redact: str = "standard",
-                       group: bool = False) -> ImportPlan:
-        return prepare_import(self.vault, Path(path), me, person=person, names=names, redact=redact, group=group)
+                       group: bool = False, date_order: Optional[str] = None) -> ImportPlan:
+        return prepare_import(self.vault, Path(path), me, person=person, names=names, redact=redact, group=group,
+                              date_order=date_order)
 
     def save_import(self, plan: ImportPlan) -> Dict[str, Any]:
         return save_import(self.vault, plan)
