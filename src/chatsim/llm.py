@@ -1,8 +1,10 @@
 """Client for the local Ollama server, standard library only (P3-2).
 
-Uses Ollama's native API (decision D4): GET /api/version, GET /api/tags, POST /api/show,
+Uses Ollama's native API (decision D4): GET /api/version, GET /api/tags, GET /api/ps, POST /api/show,
 POST /api/chat (with "think": false, so Qwen3 answers without a thinking phase; checked on
-Ollama 0.40.26, where models without thinking accept it too) and POST /api/embed.
+Ollama 0.40.26, where models without thinking accept it too), POST /api/embed, and for managing models
+POST /api/pull (download, only when the owner asks), DELETE /api/delete and POST /api/generate with
+keep_alive 0 (free a model's memory).
 Requests never go through a proxy: chat text must only reach the Ollama address in the settings.
 Error messages are safe to show: they contain no chat text.
 """
@@ -69,10 +71,11 @@ class OllamaClient:
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     # ------------------------------------------------------------ plumbing
-    def _open(self, path: str, body: Optional[Dict[str, Any]] = None, model: Optional[str] = None):
+    def _open(self, path: str, body: Optional[Dict[str, Any]] = None, model: Optional[str] = None,
+              method: Optional[str] = None):
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(
-            self.base_url + path, data=data, method="POST" if data is not None else "GET",
+            self.base_url + path, data=data, method=method or ("POST" if data is not None else "GET"),
             headers={"Content-Type": "application/json"},
         )
         try:
@@ -159,6 +162,14 @@ class OllamaClient:
     def list_models(self) -> List[str]:
         return [m.get("name", "") for m in self._get_json("/api/tags").get("models", [])]
 
+    def model_details(self) -> List[Dict[str, Any]]:
+        """The installed models as Ollama lists them: name, size in bytes, details (parameter_size, family, ...)."""
+        return [m for m in self._get_json("/api/tags").get("models", []) if isinstance(m, dict) and m.get("name")]
+
+    def loaded_models(self) -> List[str]:
+        """The models that are in memory now."""
+        return [str(m.get("name", "")) for m in self._get_json("/api/ps").get("models", []) if isinstance(m, dict)]
+
     def has_model(self, name: str, models: Optional[Iterable[str]] = None) -> bool:
         return any(same_model(name, m) for m in (models if models is not None else self.list_models()))
 
@@ -207,6 +218,28 @@ class OllamaClient:
             total_seconds=_seconds(final.get("total_duration")),
             done_reason=str(final.get("done_reason") or ""),
         )
+
+    def pull(self, model: str, on_progress: Optional[Callable[[str, int, int], None]] = None) -> None:
+        """Download a model (only when the owner asked for it). on_progress(status, done_bytes, total_bytes)."""
+        with self._open("/api/pull", {"model": model, "stream": True}) as resp:
+            for chunk in self._json_lines(resp):
+                if chunk.get("error"):
+                    raise OllamaError(f"The download of {model} failed: {chunk['error']}")
+                status = str(chunk.get("status") or "")
+                if on_progress is not None:
+                    on_progress(status, int(chunk.get("completed") or 0), int(chunk.get("total") or 0))
+                if status == "success":
+                    return
+        raise OllamaError(f"The download of {model} stopped before it was complete. Try again.")
+
+    def delete(self, model: str) -> None:
+        """Remove a model from this PC (its files in Ollama's model folder)."""
+        with self._open("/api/delete", {"model": model}, method="DELETE"):
+            pass
+
+    def unload(self, model: str) -> None:
+        """Free the memory of a loaded model now (a request with keep_alive 0, as Ollama documents it)."""
+        self._post_json("/api/generate", {"model": model, "keep_alive": 0}, model)
 
     def embed(self, model: str, inputs: Sequence[str], keep_alive: Union[str, int, None] = None,
               options: Optional[Dict[str, Any]] = None) -> List[List[float]]:

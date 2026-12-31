@@ -5,7 +5,6 @@ Rule: output contains counts and ids, never message text.
 from __future__ import annotations
 
 import argparse
-import codecs
 import getpass
 import hashlib
 import json
@@ -13,15 +12,15 @@ import random
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from . import __version__
-from .clean import REDACT_MODES, assign_seq, redact_messages, redaction_profile
+from .clean import REDACT_MODES
 from .dataset import DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, bubble_text, iter_chats, load_person, person_split
-from .importers import IMPORTERS, ImporterError, detect, parser_id
+from .importers import IMPORTERS, ImporterError
+from .importing import events_text, fmt_counts, prepare_import, save_import, sniff_file
 from .llm import OllamaError
 from .metrics import style_distance, style_metrics
-from .models import KIND_EMPTY
 from .prompts import ROLES, labels
 from .runtime import QUERY_TURNS, RETRIEVAL_MODES, SetupError, index_for, make_simulator, resolve
 from .settings import DEFAULTS as SETTING_DEFAULTS
@@ -29,9 +28,10 @@ from .settings import SPEC as SETTING_SPEC
 from .settings import load_overrides, load_settings, set_value, settings_path
 from . import hw, pack
 from .setup_pc import PcSetup
+from .uninstall_pc import PcUninstall
 from .simulate import LiveTurn, Simulator, run_chat
 from .stats import compute_stats, format_stats
-from .store import StoreError, Vault, inside_git_worktree, slugify, write_text_file
+from .store import StoreError, Vault, inside_git_worktree, write_text_file
 
 
 class CliError(Exception):
@@ -48,107 +48,39 @@ def _setup_stdio() -> None:
                 pass
 
 
-def read_export(path: Path) -> Tuple[str, bytes]:
-    """Read an export file as text (UTF-8 with or without BOM, or UTF-16 with BOM)."""
-    raw = path.read_bytes()
-    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        return raw.decode("utf-16"), raw
-    try:
-        return raw.decode("utf-8-sig"), raw
-    except UnicodeDecodeError as exc:
-        raise ImporterError("The file is not UTF-8 text. Re-export it, or convert it to UTF-8 first.") from exc
-
-
 def _fmt(d: Dict[str, int]) -> str:
-    return ", ".join(f"{k} {v}" for k, v in d.items()) or "-"
+    return fmt_counts(d)
 
 
 # ------------------------------------------------------------------ commands
 def cmd_sniff(args: argparse.Namespace) -> int:
-    path = Path(args.file)
-    text, raw = read_export(path)
-    line_count = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
-    print(f"file: {path.name}  ({len(raw)} bytes, {line_count} lines)")
-    scores = {name: imp.sniff(text) for name, imp in IMPORTERS.items()}
-    print("format scores: " + ", ".join(f"{n} {s:.2f}" for n, s in scores.items()))
-    try:
-        importer = detect(text)
-    except ImporterError as exc:
-        print(f"detected: none ({exc})")
+    s = sniff_file(Path(args.file))
+    print(f"file: {s.file_name}  ({s.size} bytes, {s.lines} lines)")
+    print("format scores: " + ", ".join(f"{n} {v:.2f}" for n, v in s.scores.items()))
+    if s.error:
+        print(f"detected: none ({s.error})")
         return 1
-    print(f"detected: {importer.name}")
-    result = importer.parse(text)
-    counts: Dict[str, int] = {}
-    kinds: Dict[str, int] = {}
-    for m in result.messages:
-        counts[m.sender] = counts.get(m.sender, 0) + 1
-        kinds[m.kind] = kinds.get(m.kind, 0) + 1
-    print("participants: " + ", ".join(f"{n} ({c} messages)" for n, c in counts.items()))
-    print(f"messages: {len(result.messages)}  ({_fmt(dict(sorted(kinds.items())))})")
-    print(f"system lines skipped: {_events(result)}")
-    for w in result.warnings:
+    print(f"detected: {s.format}")
+    print("participants: " + ", ".join(f"{n} ({c} messages)" for n, c in s.participants.items()))
+    print(f"messages: {s.messages}  ({_fmt(s.kinds)})")
+    print(f"system lines skipped: {events_text(s.system_events, s.events)}")
+    for w in s.warnings:
         print(f"warning: {w}")
     return 0
 
 
-def _events(result) -> str:
-    """'3 (gift 1, unsent 2)': LINE notices that were skipped, by type."""
-    return f"{result.system_events}" + (f" ({_fmt(result.events)})" if result.events else "")
-
-
-# An import into a saved person stops when the file has at least this many messages inside the
-# saved period and fewer than half of them are saved already: an export of the same chat repeats
-# the saved messages there, a different chat with someone of the same display name does not.
-SAME_CHAT_MIN_OVERLAP = 3
-SAME_CHAT_MIN_SHARE = 0.5
-
-
-def _looks_like_another_chat(plan: Dict) -> bool:
-    n = plan["in_saved_period"]
-    return plan["exists"] and n >= SAME_CHAT_MIN_OVERLAP and plan["duplicates_in_saved_period"] < SAME_CHAT_MIN_SHARE * n
-
-
 def cmd_import(args: argparse.Namespace) -> int:
-    path = Path(args.file)
-    text, raw = read_export(path)
-    importer = detect(text) if args.format == "auto" else IMPORTERS[args.format]
+    vault = Vault(args.vault)
     names = [n for n in args.names.split(",")] if args.names else None
-    result = importer.parse(text, names=names)
-    for w in result.warnings:
-        print(f"warning: {w}", file=sys.stderr)
-    if result.uncertain_names:
-        raise ImporterError(
-            f"The name(s) {', '.join(result.uncertain_names)} may be cut at a space, which would store the rest "
-            'of the name at the start of every message. Pass both names with --names "Name One,Name Two" '
-            "(full names, exactly as LINE shows them)."
-        )
-
-    if len(result.participants) != 2:
-        raise ImporterError(
-            f"Found {len(result.participants)} participants ({', '.join(result.participants) or 'none'}). "
-            "Only one-to-one chats (exactly 2 people) are supported for now; "
-            "group chats are planned (docs/ROADMAP.md, P8)."
-        )
-    me = args.me.strip()
-    if me not in result.participants:
-        raise ImporterError(f"--me '{me}' is not one of the participants: {', '.join(result.participants)}")
-    other = next(p for p in result.participants if p != me)
-
-    kept = [m for m in result.messages if m.kind != KIND_EMPTY]
-    dropped_empty = len(result.messages) - len(kept)
-    redacted, red = redact_messages(kept, args.redact)
-    messages = assign_seq(redacted)
-    pid = slugify(args.person) if args.person else slugify(other)
-    kinds: Dict[str, int] = {}
-    for m in messages:
-        kinds[m.kind] = kinds.get(m.kind, 0) + 1
-
-    print(f"format: {result.format}")
+    p = prepare_import(vault, Path(args.file), args.me, person=args.person, names=names, redact=args.redact,
+                       fmt=args.format, on_warning=lambda w: print(f"warning: {w}", file=sys.stderr))
+    print(f"format: {p.format}")
     print(
-        f"messages parsed: {len(result.messages)}  (empty dropped {dropped_empty}, "
-        f"system lines skipped {_events(result)})"
+        f"messages parsed: {p.parsed}  (empty dropped {p.dropped_empty}, "
+        f"system lines skipped {events_text(p.system_events, p.events)})"
     )
-    print(f"kept: {len(messages)}  ({_fmt(dict(sorted(kinds.items())))})")
+    print(f"kept: {len(p.messages)}  ({_fmt(p.kinds)})")
+    red = p.redactions
     if args.redact == "off":
         print("redaction: OFF - links, numbers and e-mails are stored as they are")
     else:
@@ -156,14 +88,7 @@ def cmd_import(args: argparse.Namespace) -> int:
             f"redacted: {red['url']} links, {red['email']} e-mails, {red['id']} ID numbers, "
             f"{red['number']} number runs (in {red['messages_changed']} messages)"
         )
-
-    parser = parser_id(importer)
-    profile = redaction_profile(args.redact)
-    vault = Vault(args.vault)
-    plan = vault.plan_import(
-        pid, me_name=me, participants=result.participants, messages=messages,
-        redaction_profile=profile, parser=parser,
-    )
+    plan, pid = p.plan, p.pid
     if plan["exists"]:
         print(
             f"person id: {pid} (adds to the saved person: {plan['saved_total']} messages, "
@@ -172,47 +97,22 @@ def cmd_import(args: argparse.Namespace) -> int:
         )
     else:
         print(f"person id: {pid} (new person)")
-    if _looks_like_another_chat(plan) and not args.merge:
+    if p.another_chat and not args.merge:
         raise ImporterError(
-            f"{plan['in_saved_period']} messages of this file fall in the period already saved for '{pid}', "
-            f"but only {plan['duplicates_in_saved_period']} of them are saved: this looks like a different chat "
-            f"with someone of the same name. Save it as another person with --person NEW_ID, "
-            f"or add --merge if it really is the same chat."
+            p.another_chat_text() + " Save it as another person with --person NEW_ID, "
+            "or add --merge if it really is the same chat."
         )
     if args.dry_run:
         print("dry run: nothing was saved")
         return 0
-
-    info = {
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "bytes": len(raw),
-        "format": result.format,
-        "parser": parser,
-        "parsed": len(result.messages),
-        "dropped_empty": dropped_empty,
-        "system_events": result.system_events,
-        "events": result.events,
-        "redact_mode": args.redact,
-        "redactions": red,
-    }
-    res = vault.add_import(
-        pid,
-        display_name=other,
-        me_name=me,
-        participants=result.participants,
-        source_format=result.format,
-        messages=messages,
-        import_info=info,
-        redaction_profile=profile,
-        parser=parser,
-    )
+    res = save_import(vault, p)
     if res["already_imported"]:
         print("note: this exact file was imported before")
     print(f"saved: {res['added']} new, {res['duplicates']} already saved; {res['total']} messages in total")
     print(f"vault: {vault.root}")
     if res["added"]:
         print(f"next: chatsim index {pid} (better example search; again after each import), "
-              f"then chatsim chat {pid} or chatsim ui")
+              f"then chatsim gui, chatsim chat {pid} or chatsim ui")
     return 0
 
 
@@ -504,6 +404,42 @@ def cmd_ui(args: argparse.Namespace) -> int:
     return 0
 
 
+def _show_error_window(text: str) -> None:
+    """An error must be seen even when the window was started by a double-click (pythonw: no console)."""
+    if sys.stderr is not None:
+        print(f"error: {text}", file=sys.stderr)
+        return
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, "chatsim", 0x10)
+        except Exception:
+            pass
+
+
+def cmd_gui(args: argparse.Namespace) -> int:
+    """The desktop window (D32). It shows chat text (for the owner); nothing is printed."""
+    try:
+        from .gui import run_gui
+    except ImportError as exc:
+        if getattr(exc, "name", "") in ("tkinter", "_tkinter"):
+            _show_error_window("The chatsim window needs Tkinter, which this Python does not have (Debian/Ubuntu: "
+                               "sudo apt install python3-tk). The web page works without it: chatsim ui")
+        else:
+            _show_error_window(f"The chatsim window could not start: {exc}")
+        return 2
+    try:
+        return run_gui(Vault(args.vault), model=args.model, examples=args.examples, retrieval=args.retrieval)
+    except Exception as exc:                 # e.g. no screen (tk.TclError)
+        _show_error_window(f"The chatsim window could not start: {exc}")
+        return 2
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    return PcUninstall(Vault(args.vault), yes=args.yes, check_only=args.check, remove_ollama=args.ollama,
+                       remove_data=args.data).run()
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     return PcSetup(Vault(args.vault), yes=args.yes, check_only=args.check, model=args.model,
                    pull_models=not args.no_models, run_tests=not args.skip_tests).run()
@@ -756,6 +692,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--skip-tests", action="store_true", help="do not run the tests at the end")
     p.set_defaults(func=cmd_setup)
 
+    p = sub.add_parser("uninstall", parents=[common],
+                       help="remove what setup installed: models, .venv; asks before every change")
+    p.add_argument("--check", action="store_true", help="only list what would be removed; change nothing")
+    p.add_argument("--yes", action="store_true", help="answer yes to every question")
+    p.add_argument("--ollama", action="store_true", help="also uninstall Ollama itself (other programs may use it)")
+    p.add_argument("--data", action="store_true", help="also delete the saved people and this PC's settings")
+    p.set_defaults(func=cmd_uninstall)
+
     model = argparse.ArgumentParser(add_help=False)
     model.add_argument("--model", help="chat model tag for this run (default: settings, else the hardware tier)")
     model.add_argument("--examples", type=int, help="example replies per answer (default: settings, else the tier)")
@@ -769,6 +713,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="them = the program answers as the person (default); me = it suggests your reply")
     p.add_argument("--timing", action="store_true", help="show the speed after each reply")
     p.set_defaults(func=cmd_chat)
+
+    p = sub.add_parser("gui", parents=[common, model],
+                       help="open the chatsim window (also: double-click chatsim-gui.bat); shows chat text")
+    p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser("ui", parents=[common, model], help="open the chat page in your browser (local only)")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")

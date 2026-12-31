@@ -253,8 +253,42 @@ class Conversation:
 HELP = (
     "commands: /mode  switch between 'simulate them' and 'suggest my reply'\n"
     "          /regen another reply for the last message   /clear start over\n"
+    "          /model [TAG] show or switch the chat model  /models list the installed chat models\n"
+    "          /examples [N] show or set the example replies per answer\n"
     "          /timing show or hide the speed              /quit  leave (or Ctrl+Z / Ctrl+D)"
 )
+
+
+def model_command(sim: Simulator, cmd: str, arg: str) -> str:
+    """/model [TAG], /models and /examples [N]: change the model or the examples while chatting (decision D34)."""
+    from .catalog import guess_kind
+    from .llm import OllamaError, same_model
+    if cmd == "/examples":
+        if not arg:
+            return f"examples: {sim.examples} per reply. /examples N changes it (more = closer style, slower on a CPU)"
+        if not arg.isdigit() or int(arg) > 30:
+            return "use /examples N with N from 0 to 30"
+        sim.examples = int(arg)
+        sim.reset()                               # pick new examples at the next message
+        return f"examples: {sim.examples} per reply from the next message on (this chat only)"
+    try:
+        if cmd == "/models":
+            tags = [t for t in sim.client.list_models() if guess_kind(sim.client, t) == "chat"]
+            listed = ", ".join(f"{t} (in use)" if same_model(t, sim.model) else t for t in tags)
+            return "installed chat models: " + (listed or "none") + ". /model TAG switches"
+        if not arg:
+            return f"model: {sim.model}. /model TAG switches, /models lists the installed ones"
+        if not sim.client.has_model(arg):
+            return f"{arg} is not on this PC. Download it with  ollama pull {arg}  (or in the window: Models)"
+    except OllamaError as exc:
+        return f"error: {exc}"
+    old, sim.model = sim.model, arg
+    if not same_model(old, arg):
+        try:
+            sim.client.unload(old)                # the old model's memory is not needed any more
+        except OllamaError:
+            pass
+    return f"model: {arg} from the next reply on (this chat only; chatsim settings chat_model {arg} keeps it)"
 
 
 def describe(mode: str) -> str:
@@ -301,6 +335,9 @@ def run_chat(
             if cmd == "/timing":
                 show_timing = not show_timing
                 print_fn(f"timing {'on' if show_timing else 'off'}")
+                continue
+            if cmd in ("/model", "/models", "/examples"):
+                print_fn(model_command(conv.sim, cmd, line[len(cmd):].strip()))
                 continue
             if cmd != "/regen":
                 print_fn(f"unknown command {cmd}; /help lists the commands")

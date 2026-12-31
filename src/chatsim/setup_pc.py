@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -100,6 +101,30 @@ class System:
     def sleep(self, seconds: float) -> None:
         time.sleep(seconds)
 
+    def size_gb(self, path: Path) -> float:
+        """Size of a folder and everything in it (for the uninstall questions)."""
+        total = 0
+        for root, _dirs, files in os.walk(path):
+            for name in files:
+                try:
+                    total += os.lstat(os.path.join(root, name)).st_size
+                except OSError:
+                    pass
+        return total / 1e9
+
+    def remove_tree(self, path: Path) -> None:
+        """Delete a folder and everything in it, read-only files too."""
+        def retry(func, p, _exc):
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=retry)
+        else:
+            shutil.rmtree(path, onerror=retry)
+
+    def remove_file(self, path: Path) -> None:
+        Path(path).unlink()
+
 
 def say(text: str) -> None:
     print(text, flush=True)      # flushed, so the lines stay in order with the output of pip, winget and ollama
@@ -123,6 +148,24 @@ def read_requirements(path: Path) -> List[Tuple[str, str]]:
             name, version = line.split("==", 1)
             out.append((name.strip(), version.strip()))
     return out
+
+
+def find_ollama(system: "System", os_name: str) -> Optional[str]:
+    """The ollama program: on PATH, or where the Windows installer puts it for this user."""
+    found = system.which("ollama")
+    if found:
+        return found
+    if os_name == "Windows":
+        p = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Ollama" / "ollama.exe"
+        if system.exists(p):
+            return str(p)
+    return None
+
+
+def ollama_start_command(system: "System", exe: str, os_name: str) -> List[str]:
+    """How to start Ollama: the tray app on Windows (as the installer sets it up), else `ollama serve`."""
+    app = Path(exe).with_name("ollama app.exe")
+    return [str(app)] if os_name == "Windows" and system.exists(app) else [exe, "serve"]
 
 
 def models_dir() -> Path:
@@ -270,14 +313,7 @@ class PcSetup:
         return out if rc == 0 and out else None
 
     def find_ollama(self) -> Optional[str]:
-        found = self.system.which("ollama")
-        if found:
-            return found
-        if self.os_name == "Windows":
-            p = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "Programs" / "Ollama" / "ollama.exe"
-            if self.system.exists(p):
-                return str(p)
-        return None
+        return find_ollama(self.system, self.os_name)
 
     def ollama_version(self, client: OllamaClient) -> Optional[str]:
         try:
@@ -326,8 +362,7 @@ class PcSetup:
         if exe is None:
             self.add("ollama", "todo", f"installed but not found; start the Ollama app ({OLLAMA_DOWNLOAD})")
             return False
-        app = Path(exe).with_name("ollama app.exe")
-        cmd = [str(app)] if self.os_name == "Windows" and self.system.exists(app) else [exe, "serve"]
+        cmd = ollama_start_command(self.system, exe, self.os_name)
         if not self.confirm("Ollama is installed but not running. Start it now?"):
             self.add("ollama", "todo", self.would("start Ollama (the Ollama app, or `ollama serve`)"))
             return False
@@ -419,5 +454,6 @@ class PcSetup:
             for r in todo:
                 self.out(f"  - {r.step}: {r.detail}")
             return 1
-        self.out("ready. Next: chatsim import FILE --me \"YOUR NAME\", then chatsim chat PERSON or chatsim ui")
+        self.out("ready. Next: open the window (double-click chatsim-gui.bat, or chatsim gui) and click Import chat…; "
+                 "in a terminal: chatsim import FILE --me \"YOUR NAME\", then chatsim chat PERSON")
         return 0

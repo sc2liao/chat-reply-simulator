@@ -35,8 +35,8 @@ chats are in Traditional Chinese.
 | P3 | Runtime: Ollama client, hardware tiers, `doctor`, chat REPL baseline | **DONE** (2026-12-31; manual run with qwen3:8b on the CPU recorded in the handoff log) | P1 |
 | P4 | Retrieval: per-person embedding index, few-shot prompts, blind test | **DONE** (2026-12-31). Both embedding models are installed and tested on invented data (D31); the final choice on the real chat is the owner's run of `eval-generate`/`eval-style`/`blind-test` | P2, P3 |
 | P5 | Fine-tune (LoRA/QLoRA), adapters, retrain policy, eval gate | TODO, blocked by Q3 (which PC has an NVIDIA GPU; this PC has none). Resource principle decided (D30) | P2, P3, P4 |
-| P6 | Portability: encrypted person packs, per-PC settings | **DONE** (2026-12-31): P6-1 packs, P6-2 settings, P6-3 `docs/NEW_PC.md`, plus `chatsim setup` (D28) | P1 |
-| P7 | UI | **DONE** (2026-12-31): local web page `chatsim ui` (D27) | P3 |
+| P6 | Portability: encrypted person packs, per-PC settings | **DONE** (2026-12-31): P6-1 packs, P6-2 settings, P6-3 `docs/NEW_PC.md`, plus `chatsim setup` (D28); `chatsim uninstall` (D33, 2027-01-01) | P1 |
+| P7 | UI | **DONE**: local web page `chatsim ui` (D27, 2026-12-31); desktop window `chatsim gui` / `chatsim-gui.bat` with import, index, settings, packs and model management (D32, D34, 2027-01-01) | P3 |
 | P8 | More importers (LINE mobile, Telegram, WhatsApp), groups, ask-the-chat, Linux | TODO; the owner moved LINE mobile to a later phase (2026-12-31) | P1 |
 
 To claim a task: change its status to `IN PROGRESS (<agent>, <date>)` here before you start; set `DONE (<date>)` when finished.
@@ -51,7 +51,9 @@ pyproject.toml          package metadata; the core has no dependencies (extra "p
 requirements.txt        optional packages, pinned; chatsim setup installs them into .venv (git-ignored)
 run_chatsim.py          launcher: python run_chatsim.py <command>; uses .venv when it exists
 setup.bat / setup.sh    run `chatsim setup` (check this PC, install what is missing; asks first)
+uninstall.bat / .sh     run `chatsim uninstall` (remove chatsim's models and .venv; asks first; uses the system Python)
 chatsim.bat             run chatsim on Windows (uses .venv when it exists)
+chatsim-gui.bat         open the desktop window (double-click; pythonw, so no console window stays open)
 .gitattributes          LF line endings on every PC
 .gitignore              keeps exports, vault files, packs and Python caches out of git
 .githooks/pre-commit    runs tests/test_hygiene.py before each commit (enable once per clone, section 5)
@@ -65,6 +67,7 @@ src/chatsim/
   clean.py              redaction, seq numbering, bursts, sessions, exchanges
   store.py              the vault: persons/<id>/{person.json, messages.jsonl, datasets/, ...}
   stats.py              numbers about a chat
+  importing.py          sniff and import an export (shared by the CLI and the window)
   dataset.py            (P2) exchanges per role, time split, chat-format records for fine-tuning
   metrics.py            (P2) style metrics, style distance, Traditional/Simplified character pairs
   prompts.py            (P2) system prompts per role and language (shared by datasets and the runtime)
@@ -75,9 +78,13 @@ src/chatsim/
   index.py              (P4) per-person embedding index (SQLite, vectors only, incremental)
   simulate.py           (P3/P4) prompt building, reply bubbles, the chat loop
   runtime.py            (P3/P4) settings + hardware -> models; which search each role uses; make_simulator
+  catalog.py            (D34) installed and suggested models: size, fits this PC, a note on speed and quality
   setup_pc.py           (P6) chatsim setup: device check, .venv packages, Ollama, models, git hook, tests
+  uninstall_pc.py       (D33) chatsim uninstall: chatsim's models, .venv; Ollama and saved data only when asked
   pack.py               (P6-1) encrypted person packs (AES-256-GCM, scrypt; needs cryptography)
   webui.py, ui/         (P7) local web page: http.server on 127.0.0.1 + one HTML file
+  app.py                (D32) what the desktop window does, without window code (tested with the stub Ollama)
+  gui.py                (D32) the desktop window (Tkinter, part of Python)
   cli.py                argparse commands
 tests/                  unittest, invented data only (samples.py); stub_ollama.py is a fake Ollama server for tests
 docs/NEW_PC.md          setting up another PC
@@ -104,14 +111,17 @@ python run_chatsim.py chat PERSON [--mode them|me] [--model TAG] [--examples N] 
 python run_chatsim.py index PERSON [--role them|me|both] [--rebuild]               # embedding index (needs the embedding model)
 python run_chatsim.py eval-generate PERSON [--role them|me] [--limit 50] [model options]   # generated replies for held-out conversations
 python run_chatsim.py blind-test PERSON [--role them|me] [--rounds 10] [model options]     # owner guesses real vs generated; saves the score
+python run_chatsim.py gui [model options]                     # the desktop window (also: double-click chatsim-gui.bat)
 python run_chatsim.py ui [--port N] [--no-browser] [model options]   # local web page for chatting (127.0.0.1 only)
 python run_chatsim.py pack PERSON --out FILE [--no-index] [--force]   # encrypted file to carry a person to another PC
 python run_chatsim.py unpack FILE [--person ID]               # add the person in a pack (new, or merged by message key)
 python run_chatsim.py setup [--check] [--yes] [--model TAG] [--no-models] [--skip-tests]   # check and set up this PC
+python run_chatsim.py uninstall [--check] [--yes] [--ollama] [--data]   # remove what setup installed (uninstall.bat; asks first)
 git config core.hooksPath .githooks                           # once per clone: privacy check before each commit (setup does it)
 ```
 
-`chat`, `ui`, `blind-test` and the files of `eval-generate` contain chat text on purpose: they are for the owner. Agents run them on invented data only (rule 1).
+`chat`, `gui`, `ui`, `blind-test` and the files of `eval-generate` contain chat text on purpose: they are for the owner. Agents run them on invented data only (rule 1).
+In `chat`, `/model [TAG]`, `/models` and `/examples [N]` change the model or the number of examples from the next reply on (D34).
 Pack tests need `cryptography`: run the tests with `.venv\Scripts\python -m unittest discover -s tests` after setup (with the system Python they are skipped).
 
 `--vault DIR` (or the environment variable `CHATSIM_HOME`) selects another vault, e.g. a temporary one for experiments.
@@ -122,7 +132,7 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 1. **Privacy.** Chat content is private data about the owner and the other person. Never commit, paste, print or send: exports, vault files, packs, adapters, datasets (`*.jsonl`), indexes, keys,
    or real names, quotes and numbers from any chat. Statistics about a real chat (message counts, who writes how much, reply delays, emoji habits) stay out of git and docs too: they describe real people.
    Tests, docs and fixtures use invented data only (`tests/samples.py`). Commands that manage data print counts and ids, never message text; keep it that way.
-   `chat`, `ui`, `blind-test` and the output files of `eval-generate` hold chat text by design, for the owner: agents run them on invented data only.
+   `chat`, `gui`, `ui`, `blind-test` and the output files of `eval-generate` hold chat text by design, for the owner: agents run them on invented data only.
 2. **Nothing leaves the PC without the owner's explicit OK.** The only network use is the local Ollama server and model downloads the owner asked for. No cloud APIs, no telemetry, no GPU rental, no company-managed cloud folders (OneDrive/SharePoint at work) for the vault or packs.
 3. **Never send messages for the owner.** The program shows suggestions and simulated replies; the owner sends.
 4. **Dependencies.** The core stays standard library only; optional features may use packages from `requirements.txt` (pinned, installed into `.venv` by `chatsim setup`). Before adding a package, record it in the register below and prefer MIT, BSD or Apache-2.0.
@@ -142,15 +152,18 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 
 * **Message record** (`messages.jsonl`, one JSON object per line, UTF-8, `\n` endings): `{"ts":"2026-01-05T09:00","sender":"<name>","text":"<redacted text>","kind":"text|photo|sticker|video|call|file","seq":0}`.
   `ts` is local time at minute resolution. Identity key: `(ts, sender, text, seq)`. Read the file with `newline="\n"` (`store.Vault.load_messages` does), not `splitlines()`.
-* **Import pipeline** (`cli.cmd_import`): decode -> `importers.detect().parse()` -> stop if `uncertain_names` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version).
-* **Python API**: `importers.detect/IMPORTERS/parser_id`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
+* **Import pipeline** (`importing.prepare_import` + `importing.save_import`, used by `cli.cmd_import` and the window): decode -> `importers.detect().parse()` -> stop if `uncertain_names` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version).
+* **Python API**: `importers.detect/IMPORTERS/parser_id`, `importing.sniff_file/prepare_import/save_import`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
   `store.Vault(root).list_persons/load_meta/load_messages/add_import/remove_person`, `stats.compute_stats`.
 * **Person metadata** (`person.json`): see DESIGN section 3.
 * **Parameters**: burst gap 2 min, session gap 6 h, 4 context turns, a reply must contain real text and answer the other side.
 * **Config**: `config/tiers.json` (shared, in git; each tier: `chat_model`, limits, `examples`, `download_gb`; plus `embedding_model` and `embedding_download_gb`). Per-PC settings live in `<vault>/settings.json` (`settings.SPEC` lists the keys), never in git or packs.
 * **Runtime API**: `runtime.resolve(vault)` -> `Runtime` (chat model, embedding model, examples, client, `ollama_options()`, `keep_alive`); `runtime.picker_factory(vault, person, rt, retrieval, before=cutoff)`;
   `runtime.make_simulator(vault, person, rt, retrieval)` -> `simulate.Simulator`; `Simulator.reply(transcript, role)` -> bubbles; `simulate.Conversation(sim, mode)` keeps one conversation (used by `chat` and `ui`);
-  `llm.OllamaClient(url).chat/embed/list_models`. Tests use `tests/stub_ollama.StubOllama`, never a real server.
+  `llm.OllamaClient(url).chat/embed/list_models/model_details/loaded_models/pull/delete/unload`. Tests use `tests/stub_ollama.StubOllama`, never a real server.
+* **Window API** (D32, D34): `app.Core(vault)` holds what the window does, without Tk: `persons`, `open_conversation`, `set_model` (this run only), `make_default`,
+  `download`, `delete_model`, `free_memory`, `prepare_import`/`save_import`, `build_index`, `settings_rows`/`save_settings`, `export_pack`/`import_pack`.
+  `catalog.catalog(client, rt)` lists installed and suggested models as `ModelEntry`. `gui.py` only shows the results; Tk objects are touched and freed by the main thread only.
 * **Index** (`index.sqlite`): tables `meta` (format, model, dim, query_turns, labels) and `items` (id, role, reply_ts, vector); no text. Rebuildable at any time.
 * **Pack** (`pack.py`, format 1, D29): `CHATSIM-PACK\n` + 4-byte big-endian header length + JSON header + AES-256-GCM(zip) with the prefix as associated data.
   The zip holds `manifest.json` (person, counts, parser, redaction profile, index model, SHA-256 per file), `person.json`, `messages.jsonl`, optional `index.sqlite`. A format change bumps `FORMAT`; old packs must stay readable or be refused with a clear message.
@@ -173,7 +186,8 @@ Check the exact version's license when adding anything:
 | `pycparser` 3.12 (needed by `cffi`) | C parser | P6, in use | BSD-3-Clause (wheel metadata, checked 2026-12-31) |
 | `numpy` | faster vector search, only if needed (not needed so far) | P4 | BSD-3-Clause |
 | LLaMA-Factory / Unsloth / TRL + PEFT | fine-tuning, outside the core package | P5 | Apache-2.0 mostly (verify each) |
-| PySide6 | Qt UI; not chosen, the web page was (D27) | P7 | LGPL-3.0 / GPL-3.0 / commercial: copyleft, ask first |
+| Tkinter (part of Python) | desktop window (D32) | P7, in use | ships with Python (PSF-2.0; Tcl/Tk under its BSD-style license); nothing to install on Windows; Debian/Ubuntu: `sudo apt install python3-tk` |
+| PySide6 | Qt UI; not chosen: the web page (D27) and the Tkinter window (D32) need no package | P7 | LGPL-3.0 / GPL-3.0 / commercial: copyleft, ask first |
 | OpenCC | Simplified to Traditional fallback, if needed (not needed so far: `metrics.simplified_to_traditional` covers it) | P3/P4 | Apache-2.0 (verify) |
 
 ## 9. Decision log
@@ -211,10 +225,13 @@ Check the exact version's license when adding anything:
 | D29 | Packs (P6-1): one file = magic text, a header (format, scrypt n=2^17 r=8 p=1 with a random salt, AES-256-GCM nonce; not even the person id), then the AES-256-GCM encryption of a zip (manifest with a SHA-256 per file, `person.json`, `messages.jsonl`, `index.sqlite` if present). The header is authenticated too. The passphrase has at least 10 characters and is typed only at a hidden prompt (twice when packing). `pack` refuses git folders and company cloud folders (OneDrive for work or school, SharePoint) and replaces a file only with `--force`. `unpack` copies a new person or merges into a saved one through `Vault.add_import` (same redaction-profile and parser checks); the index is copied only if it was built with this PC's embedding model and no local index exists. Settings are not packed. | R4. `cryptography` is the standard, maintained Python package for this (Apache-2.0 OR BSD-3-Clause); the standard library has no safe cipher. scrypt makes each passphrase guess slow (about 0.8 s and 128 MB on this PC). Merging through `add_import` keeps the de-duplication rules (D7, D15). Settings describe one PC (R3). |
 | D30 | Resource principle: normal use of the PC comes first. Chat: `cpu_threads` (0 = Ollama decides) limits the CPU threads Ollama uses for chatsim, `keep_alive` (default `10m`) says how long a model stays in memory after use (`0` frees it at once). Training (P5, designed in DESIGN section 7, not built): a separate background process at low priority with limits (GPU memory, CPU threads, batch size), checkpoints so it can be paused, stopped and resumed, an optional time window (e.g. at night), and a fixed base model per adapter. | Owner: training must not disturb normal computer use; run it in the background or with a fixed model, with adjustable resource use. A model on the CPU uses every core while it writes; fewer threads keep the PC responsive at the cost of slower replies. Checkpoints make stopping cheap. |
 | D31 | Embedding model: the default stays `qwen3-embedding:0.6b` (in `config/tiers.json`, the same on every PC, D3); `bge-m3` is the alternative (`chatsim settings embedding_model bge-m3`, then `index PERSON --rebuild`). Test on invented paraphrases (2026-12-31), right example ranked first: one-line queries word overlap 20%, qwen3-embedding 83%, bge-m3 93%; two-turn queries (what `index` uses) 55%, 100%, 95%. Indexing about 300 invented exchanges on this CPU: 37 s and 29 s. | Both are far better than word overlap. Between them it is close: qwen3-embedding is half the size (0.6 GB instead of 1.2 GB) and best on the two-turn queries the program actually sends. The real choice is made on the real chat (`index`, `eval-generate`, `eval-style`, `blind-test`) by the owner (rule 1). |
+| D32 | Desktop window (P7): `chatsim gui`, opened by double-clicking `chatsim-gui.bat` (it starts `pythonw`, so no console window stays open). Tkinter, part of Python. Everything in one window: people, import (choose file, which name is me, person id, a check against the saved people), the example index, the chat, models (D34), settings on two tabs, packs. The logic is in `app.Core`, without window code, and is tested with the stub Ollama; `gui.py` only shows results. Slow work runs in background threads that hand results to the main thread through a queue; Tk objects are touched and freed by the main thread only (the window objects stay referenced until the program ends). An error at start shows in a message box, because a double-clicked program has no console. The web page and the terminal chat stay. | The owner found the web page not easy to use (a terminal must stay open, an address with a token) and asked for something to start directly. Tkinter needs no package and meets the need, so the LGPL PySide6 is not needed (rule 4, and the employer's rule to prefer a permissive option). It works the same on Windows and Linux and shows Chinese with the system fonts. Python stops with "Tcl_AsyncDelete" if a background thread frees the last reference to a Tk window (seen in the tests). |
+| D33 | `chatsim uninstall` (`uninstall.bat`, `uninstall.sh`) removes what `setup` installed and asks before each removal (`--check` lists only, `--yes` answers yes): the models chatsim uses (tier models, the embedding models, this PC's chosen ones), removed through Ollama; other models are kept and listed. Then `.venv`. Ollama itself only with `--ollama` (winget on Windows; on Linux it prints the official removal steps, which need administrator rights). The saved people and this PC's settings only with `--data`, after typing DELETE (or `--yes --data`); the vault folder and anything else in it stay. The code folder stays. The .bat runs with the system Python (`CHATSIM_NO_VENV=1`), because a program running from `.venv` cannot delete it. | The owner asked for a way to remove the packages again. Removing only chatsim's own things keeps other programs that use Ollama or its models working. Private data gets a stronger confirmation than a y/N because it cannot be restored without a pack. |
+| D34 | Models can be changed while the program runs. Window: the Model box (this run only) and the Models dialog (installed and suggested models with size, "fits this PC", measured tokens per second and a note; Use now, Make default, Download, Remove, Free memory). Terminal `chat`: `/model [TAG]`, `/models`, `/examples [N]`. A switch applies from the next reply on, keeps the conversation and frees the old model's memory; "Make default" saves `chat_model` (or `embedding_model`) in `settings.json`. A download starts only after a question that shows its size. Closing the window frees the memory of chatsim's models at once (unless `keep_alive` is `-1`), never models of other programs, all at the same time (a big model takes over a second). | The owner wants to trade speed for quality without restarting. The measured speed shows what a model really does on this PC; keeping the conversation lets the owner compare models with "Another reply". The memory of the old model is not needed any more (D30: normal use of the PC comes first). |
 
 ## 10. Open questions for the owner
 
-* **Q1 UI**: answered 2026-12-31 ("whichever is best"): a local web page, D27.
+* **Q1 UI**: answered 2026-12-31 ("whichever is best"): a local web page, D27. The owner found it not easy to use (2027-01-01): a desktop window was added, D32.
 * **Q2 Phone export**: moved to a later phase by the owner (2026-12-31). When P8-1 starts: a small sample (a few lines, names and text changed) of a LINE phone export.
 * **Q3 Fine-tune hardware**: which PC will train, and how much VRAM does its NVIDIA GPU have? (`setup.bat --check` on each PC prints it.) Training stays local (rule 2: no GPU rental, the chats would leave the PC).
   P5 waits for this answer. The development PC has no NVIDIA GPU, so it cannot train in a useful time. The resource principle for training is decided (D30).
@@ -238,6 +255,42 @@ Check the exact version's license when adding anything:
 4. If you must stop in the middle, write down exactly where you are in the handoff log (files touched, what works, what does not).
 
 ## 12. Handoff log (newest first)
+
+* **2027-01-01, Claude (fourth session): desktop window, uninstall, changing models while running.**
+  The owner asked for (1) an easier UI that starts directly, (2) a way to remove the installed packages, (3) changing the model while the program runs.
+  Done:
+  * Desktop window `chatsim gui` / `chatsim-gui.bat` (D32): import, index, chat, models, settings, packs, help. Logic in `app.py` (`Core`), window in `gui.py`.
+  * `chatsim uninstall` / `uninstall.bat` / `uninstall.sh` (D33). `setup.bat` and `uninstall.bat` now keep their window open at the end after a double-click.
+  * Model management (D34): `catalog.py`, the client's `model_details`/`loaded_models`/`pull`/`delete`/`unload`, `/model`, `/models`, `/examples` in `chat`.
+  * `importing.py`: the import steps moved out of `cli.py`, so the CLI and the window share them (the CLI prints the same lines as before).
+
+  258 tests, green with the system Python (9 pack tests skipped) and in `.venv`. New: `test_models.py`, `test_app.py`, `test_uninstall.py`, `test_gui.py`.
+  The window tests drive the real window, hidden, with the stub Ollama; they are skipped where Tk cannot open a window.
+  Found by reading the code before the first run and by the tests, all fixed:
+  * a background error was lost (Python deletes the `except` variable before the queued callback runs);
+  * the crash "Tcl_AsyncDelete" when a background thread freed the last reference to a window (D32);
+  * the model box split a single model name into letters;
+  * closing the window would also have unloaded other programs' models, and the second model was not unloaded in time;
+  * an index finished while the conversation was opening (right after an import) was not used;
+  * on a PC with an NVIDIA GPU, the GPU check (`nvidia-smi`) would have flashed a console window when the window starts;
+  * flaky tests, found by running the whole suite 10 times: closed dialogs were left to Python's cycle collector, which later ran in a test
+    server's thread, where each Tk variable waits one second for a main loop and then fails. A server missed its 10 s timeout, and the error text
+    landed in another test's output. Now the tests free them in the main thread, and so does the window when it closes (DESIGN section 16);
+  * the web page answered "request too large" without reading the request, so Windows sometimes reset the connection and the browser saw a broken
+    connection instead of the answer (37 of 400 tries, now 0). This was older code; only the test happened to show it.
+
+  Measured on invented data with the real Ollama (the sample chat in a scratch vault; a script drove the real window):
+  * window ready in 0.7 s; index built in the window;
+  * first reply 38 s (loading qwen3:8b on the CPU); after switching to qwen2.5:7b, "Another reply" took 29 s (loading); the next reply 2.0 s;
+  * closing freed the memory of the models chatsim used;
+  * `chatsim-gui.bat` opened the window with `pythonw` (no console), and it closed normally.
+
+  `uninstall.bat --check` on this PC: it would remove `qwen3:8b`, `qwen3-embedding:0.6b`, `bge-m3` and `.venv` (25 MB) and keep `qwen2.5:7b`. Nothing was removed.
+  Agents: this agent shell sets `NoDefaultCurrentDirectoryInExePath=1`, so cmd needs `.\setup.bat` there; a double-click or a normal console is not affected.
+
+  Not done / next: P5 waits for Q3. The web page still has no import or settings (the window has them).
+  The owner's first use: double-click `chatsim-gui.bat`, then Import chat…, Build index (offered after the import), and chat.
+  Ideas not done: a desktop shortcut with an icon; dropping the export file onto the window.
 
 * **2026-12-31, Claude (third session, part 2): setup script, packs, web page, resource settings, embedding test.**
   The owner answered the open questions. They allowed installing what the project needs (rule 5 amended: only through `chatsim setup`, which asks first) and wanted "the best" UI (web page, D27).

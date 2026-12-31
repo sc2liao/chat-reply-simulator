@@ -32,6 +32,7 @@ from .store import StoreError, Vault
 
 PAGE = Path(__file__).resolve().parent / "ui" / "index.html"
 MAX_BODY = 64 * 1024
+MAX_DISCARD = 1024 * 1024        # a refused request up to this size is read to its end before the answer (see _discard)
 MAX_TEXT = 4000
 MAX_SESSIONS = 20
 _QUIET_ERRORS = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
@@ -195,6 +196,16 @@ class WebUI:
                 self._start(status, "application/json; charset=utf-8", len(data))
                 self.wfile.write(data)
 
+            def _discard(self, length: int) -> None:
+                # Read a refused body before answering: when a connection is closed with data still unread,
+                # Windows resets it, and the client may get "connection aborted" instead of the answer.
+                left = length if 0 < length <= MAX_DISCARD else 0
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
+
             def do_GET(self):
                 if not self._host_ok():
                     return self._json(403, {"error": "forbidden"})
@@ -216,6 +227,7 @@ class WebUI:
                 except ValueError:
                     length = -1
                 if length < 0 or length > MAX_BODY:
+                    self._discard(length)          # only after the checks above: foreign requests are not read
                     return self._json(413, {"error": "request too large"})
                 try:
                     body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")

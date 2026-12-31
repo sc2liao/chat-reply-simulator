@@ -67,6 +67,8 @@ def nvidia_gpus() -> List[Dict[str, Any]]:
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=15,
+            # no console window flashing up when the chatsim window (pythonw, no console) checks the GPU
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.SubprocessError):
         return []

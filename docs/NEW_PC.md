@@ -72,8 +72,10 @@ It asks for a passphrase twice (at least 10 characters; a few words are easiest 
 ```
 chatsim.bat unpack E:\person.cpack
 chatsim.bat index PERSON          # builds the example index if the pack had none for this PC's embedding model; quick when it was copied
-chatsim.bat ui
 ```
+
+Or in the window (double-click `chatsim-gui.bat`): File > Export person to a pack on the old PC, File > Import a person pack on the new one,
+then Build index. After that, chat in the window.
 
 Carry the pack on a USB drive or a personal storage you trust, never in a company-managed cloud folder (OneDrive or SharePoint at work): `pack` refuses
 those and git folders. Without the passphrase nobody can read the pack, and a lost passphrase cannot be recovered. Unpacking a person who is already
@@ -93,6 +95,17 @@ chatsim.bat settings chat_model --unset     # back to the default
 ```
 
 The settings file is `settings.json` in this PC's vault (`chatsim.bat where`). It is never in git and never in a pack. README.md lists every setting.
+The window has the same settings (Settings…), and its Model box and Models… dialog change the chat model while it runs.
+
+## 6. Removing chatsim from a PC
+
+```
+uninstall.bat --check     # only list what would be removed
+uninstall.bat             # chatsim's models and .venv, asking before each step
+```
+
+`--ollama` also uninstalls Ollama, `--data` also deletes the saved people and settings (after you type DELETE). Models that chatsim does not use,
+and the code folder, stay. On Linux: `./uninstall.sh`.
 
 ## When something goes wrong
 
@@ -106,5 +119,6 @@ The settings file is `settings.json` in this PC's vault (`chatsim.bat where`). I
 | `Ollama did not answer within 300 s` | The model is too big for this PC, or still loading: try a smaller `chat_model`, or raise `timeout_s`. |
 | `ollama_url '...' is not this PC` | `ollama_url` must be this PC. Another machine only with `settings allow_remote_ollama true`: the chats then leave this PC. |
 | `Wrong passphrase, or the pack file was changed or damaged` | Type the passphrase again (it is case-sensitive). If it still fails, make a new pack on the old PC. |
+| The window does not open (double-click on `chatsim-gui.bat`) | Run `chatsim.bat gui` in a terminal to see the message. On Linux, install Tkinter (`sudo apt install python3-tk`). |
 | The web page says `Open the address that chatsim ui printed` | Use the full address from the terminal (with `#token=...`), or start `chatsim.bat ui` again. |
 | A program is blocked or disappears | Endpoint protection may have stopped it. Do not try variants: note the command, the path, the message and the time, and ask IT. |

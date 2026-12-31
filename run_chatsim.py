@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parent
 
 
 def _venv_python():
-    for rel in (("Scripts", "python.exe"), ("bin", "python")):
+    # Started without a console (pythonw, e.g. by chatsim-gui.bat): stay without one, or a black window opens.
+    windowed = Path(sys.executable).name.lower().startswith("pythonw")
+    for rel in ((("Scripts", "pythonw.exe"),) if windowed else ()) + (("Scripts", "python.exe"), ("bin", "python")):
         candidate = ROOT.joinpath(".venv", *rel)
         if candidate.is_file():
             return candidate

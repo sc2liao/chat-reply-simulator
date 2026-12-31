@@ -1,6 +1,7 @@
 # DESIGN
 
-Status (2026-12-31): P1-P4, P6 (packs, per-PC settings, `chatsim setup`) and P7 (local web page) are implemented and tested.
+Status (2027-01-01): P1-P4, P6 (packs, per-PC settings, `chatsim setup`, `chatsim uninstall`) and P7 (local web page, desktop window with
+model management) are implemented and tested.
 P5 (fine-tuning) and P8 (more importers) are design only. Keep this file true. When a decision changes, edit it here and add a line to the
 decision log in `AGENTS.md`.
 
@@ -113,7 +114,8 @@ Keep the table in config, not in code: model families change quickly (qwen3.5 ta
 Hardware detection (`hw.py`, shown by `chatsim doctor`): RAM from the operating system (Windows `GlobalMemoryStatusEx`, Linux `sysconf`), NVIDIA VRAM from
 `nvidia-smi` when it exists. Other GPUs (Intel, AMD) are not counted, so such a PC is placed by its RAM and the chat model runs on the CPU.
 A RAM limit counts as met within 0.5 GB, because the system reports a little less than is installed (a 12 GB PC shows about 11.8 GB).
-Which model is used: a command-line option (`--model`, `--examples`) beats `settings.json` (`chat_model`, `tier`, `examples`), which beats the tier.
+Which model is used: a command-line option (`--model`, `--examples`) or a switch in the window or with `/model` (this run only) beats `settings.json`
+(`chat_model`, `tier`, `examples`), which beats the tier. Section 16 describes changing the model while the program runs (D34).
 
 ## 6. Route A: retrieval + prompt (no training) (P3, P4)
 
@@ -337,3 +339,57 @@ Enter sends; Shift+Enter starts a new bubble; while a Chinese input method is co
   or whose Origin is another site are refused. Bodies are limited to 64 KB, a message to 4,000 characters. The page loads nothing from the internet and
   runs under a strict Content-Security-Policy (only its own script, with a random nonce per start); chat text is inserted with `textContent`, never as HTML.
   The terminal prints only the address; requests are not logged.
+
+## 16. Desktop window and changing models (`chatsim gui`, `gui.py`, `app.py`, `catalog.py`)
+
+`chatsim-gui.bat` starts `pythonw run_chatsim.py gui`: the window opens and no console stays open (decision D32). `run_chatsim.py` switches to
+`.venv\Scripts\pythonw.exe` when it was started with `pythonw`. If the window cannot start, the error shows in a message box, because a program
+started by a double-click has no console. `chatsim gui` works on Linux too (Tkinter; Debian/Ubuntu need `python3-tk`).
+
+* **Layout**: people on the left (name, messages, "by meaning" when the index is ready, otherwise "by words"); on the right the conversation as bubbles
+  (the person on the left, the owner on the right), the mode buttons ("Simulate them" / "Suggest my reply"), the Model box and "Models…".
+  Enter sends, Shift+Enter starts a new bubble. "Another reply", "New conversation", "Copy reply" (or right-click a bubble), "Show speed".
+  A status line shows the model, tier, CPU or GPU, the Ollama version and the example search model; when Ollama does not answer it offers "Start Ollama".
+* **Import** (Import chat…): choose the file, the window reads it (format, names, message counts), the owner picks which name is them, the person id is
+  proposed from the other name. The same checks as `chatsim import` (names cut at a space, another chat with the same name: D16, D20), because both
+  use `importing.py`. Building the index afterwards is offered and on by default; without the embedding model the window offers the download first.
+* **Threads**: model calls, import, indexing and downloads run in background threads. Results go back through a queue that the main thread reads every
+  40 ms; only the main thread touches widgets. Tk objects must also be *freed* by the main thread, or Python stops with "Tcl_AsyncDelete", so the window
+  objects stay referenced until the program ends. A closed dialog and its widgets refer to each other, so Python frees them with its cycle collector,
+  which can run in any thread. While the window is open, Tk passes such work to the main thread. When the window closes, it first runs a collection
+  in the main thread; otherwise each Tk variable would wait in the background for a main thread that is itself waiting.
+  A conversation number guards against late answers from a conversation that was closed meanwhile.
+* **Testing**: `app.Core` holds all logic without Tk and is tested with the stub Ollama; `tests/test_gui.py` drives the real window, hidden, and is skipped
+  where Tk cannot open one.
+
+**Changing models while the program runs (D34).** The Model box lists the installed chat models; choosing one applies from the next reply on, for this
+run only. The conversation stays, so "Another reply" shows how another model answers the same message, and the old model's memory is freed. The terminal
+chat has the same: `/model TAG`, `/models` (installed chat models) and `/examples N`.
+
+The Models dialog (`catalog.catalog`) lists the installed models and the suggested ones: every tier's chat model and both embedding models. For each it shows:
+* the size (installed size, or the download size from `config/tiers.json`);
+* whether it is on this PC, and whether this PC runs it well (its tier is this PC's hardware tier or a smaller one);
+* the speed measured in this run (tokens per second);
+* a note ("this PC's default", "faster, simpler replies", "better replies, slower", "very slow on this PC").
+
+Its buttons are Use now, Make default (saves `chat_model` or `embedding_model` in `settings.json`), Download… (asks first and shows the size; progress in
+the status bar), Remove from PC… and Free memory. Whether a model writes replies or finds examples comes from Ollama's `/api/show` capabilities ("completion"
+or "embedding"), with the name as a fallback. Closing the window frees the memory of the models chatsim used, all at once, unless `keep_alive` is `-1`.
+Models loaded by other programs are left alone.
+
+## 17. Removing chatsim (`chatsim uninstall`, `uninstall_pc.py`)
+
+`uninstall.bat` (Windows) or `./uninstall.sh` runs `chatsim uninstall` with the system Python (`CHATSIM_NO_VENV=1`): a program running from `.venv` cannot
+delete `.venv` on Windows (decision D33). It asks before every removal; `--check` only lists, `--yes` answers yes. Steps, in order:
+
+1. **Models** that chatsim uses: every tier's chat model, the embedding model and its alternative, and the models chosen in this PC's settings. They are
+   removed through Ollama (`DELETE /api/delete`), so Ollama must be running; the question shows each size. Other models are listed and kept.
+2. **Ollama**, only with `--ollama`, because other programs may use it: `winget uninstall --id Ollama.Ollama --exact` on Windows; on Linux it prints the
+   official removal steps, which need administrator rights that chatsim never uses. Ollama's model folder with any other models stays.
+3. **`.venv`** (the packages from `requirements.txt`), with its size in the question.
+4. **Saved people and this PC's settings**, only with `--data`, after typing DELETE (or with `--yes --data`). Only `persons/` and `settings.json` are
+   deleted; the vault folder and anything else in it stay. A pack made before keeps a copy.
+
+The code folder stays: delete it by hand. Each step ends as `ok`, `done`, `plan` (`--check`), `keep` (the owner said no, or not asked for) or `TODO`;
+the exit code is 1 while a TODO is left. After a double-click, `uninstall.bat` and `setup.bat` keep their window open at the end, so the summary
+can be read; when they are started from a console or with options, they do not wait.

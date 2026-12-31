@@ -1,7 +1,9 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _path  # noqa: F401
 from chatsim import hw
@@ -16,6 +18,18 @@ class HardwareTests(unittest.TestCase):
         out = "NVIDIA GeForce RTX 3060, 12288\nNVIDIA RTX A2000, 6138\n\nnot a gpu line\n"
         self.assertEqual(hw.parse_nvidia_smi(out),
                          [{"name": "NVIDIA GeForce RTX 3060", "vram_gb": 12.0}, {"name": "NVIDIA RTX A2000", "vram_gb": 6.0}])
+
+    def test_nvidia_smi_runs_without_a_console_window(self):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(kw)
+            return subprocess.CompletedProcess(cmd, 0, stdout="NVIDIA GeForce RTX 3060, 12288\n", stderr="")
+        with mock.patch.object(hw.subprocess, "run", fake_run):
+            self.assertEqual(hw.nvidia_gpus(), [{"name": "NVIDIA GeForce RTX 3060", "vram_gb": 12.0}])
+        self.assertEqual(calls[0]["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with mock.patch.object(hw.subprocess, "run", side_effect=FileNotFoundError):     # no nvidia-smi
+            self.assertEqual(hw.nvidia_gpus(), [])
 
     def test_tier_table_in_the_repo(self):
         names = [t["name"] for t in TIERS["tiers"]]

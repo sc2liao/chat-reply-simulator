@@ -111,6 +111,7 @@ the docs warn that renting a GPU sends the (redacted) chats to another company a
 | P6-2 | Per-PC `<vault>/settings.json` and `chatsim settings` (show and change model overrides, Ollama URL). **DONE (2026-12-31).** |
 | P6-3 | `docs/NEW_PC.md`: set up a new PC in ten minutes (Python, clone, Ollama, `doctor`, `unpack`). **DONE (2026-12-31)**, including `unpack`. |
 | P6-4 | `chatsim setup` (`setup.bat`, `setup.sh`): check the device, then install what is missing (`.venv` packages, Ollama, models, git hook), asking first (D28, DESIGN section 14). **DONE (2026-12-31).** |
+| P6-5 | `chatsim uninstall` (`uninstall.bat`, `uninstall.sh`): remove chatsim's models and `.venv`; Ollama only with `--ollama`; saved people and settings only with `--data` after typing DELETE; asking first (D33, DESIGN section 17). **DONE (2027-01-01).** |
 
 Delivered (2026-12-31): packs with AES-256-GCM and scrypt from `cryptography` (owner's OK, Q10), installed into `.venv` by `chatsim setup` (D29).
 Tests on invented data: round trip, wrong passphrase, a changed byte, merge without duplicates, index copied only for the same embedding model,
@@ -120,7 +121,7 @@ Acceptance: round trip on invented data; wrong passphrase fails cleanly; a modif
 
 ---
 
-## P7 UI - DONE (2026-12-31): local web page `chatsim ui`
+## P7 UI - DONE: local web page `chatsim ui` (2026-12-31), desktop window `chatsim gui` (2027-01-01)
 
 Decided (Q1, D27): a local web page (standard library `http.server` + one HTML file, no dependency, the same on Windows and Linux). The core holds no UI code,
 so a Qt front end could still be added later.
@@ -130,7 +131,15 @@ Acceptance: UI calls only the core API (no logic in the UI); nothing is sent any
 
 Delivered (2026-12-31, DESIGN section 15): person list (messages, period, index yes/no), chat window with streamed bubbles and a typing indicator,
 mode switch, "Another reply", "New conversation", status (model, tier, CPU/GPU, Ollama), optional speed line. Tests use the stub Ollama.
-Still in the terminal only: the import wizard (`chatsim import`), settings (`chatsim settings`) and deleting a person (`chatsim remove`); add them to the page when the owner asks.
+Still in the terminal only for the page: the import wizard (`chatsim import`), settings (`chatsim settings`) and deleting a person (`chatsim remove`); the desktop window has them.
+
+| Task | What |
+|---|---|
+| P7-2 | Desktop window (D32, DESIGN section 16): `chatsim gui`, double-click `chatsim-gui.bat`. People, import wizard, example index, chat with streamed bubbles, settings, packs, help. Logic in `app.Core` (no window code). **DONE (2027-01-01).** |
+| P7-3 | Change the model while the program runs (D34): Model box, Models dialog (size, fits this PC, measured speed, note; use, make default, download, remove, free memory), `/model`, `/models`, `/examples` in `chat`. **DONE (2027-01-01).** |
+
+Acceptance (P7-2, P7-3): every feature works with the stub Ollama in tests (`tests/test_app.py`, `tests/test_gui.py`); a switch changes the model of the next request and keeps the conversation;
+downloads and removals only after a question; closing frees only chatsim's models; a start error is shown in a message box. Checked by hand with the real Ollama on invented data.
 
 ---
 

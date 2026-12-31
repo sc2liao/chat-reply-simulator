@@ -1,8 +1,9 @@
 # chatsim - chat-reply simulator
 
 Reads a chat export, saves the other person, and simulates how they would reply, with a local AI model (Ollama) on your own PC.
-**Status:** setup script, importing, saving people, chat statistics, simulated chat (terminal and web page), example search, evaluation,
-per-PC settings and encrypted packs to move people to another PC work. Fine-tuning comes next (see `docs/ROADMAP.md`).
+**Status:** setup and uninstall scripts, importing, saving people, chat statistics, simulated chat (desktop window, web page and terminal),
+changing the model while it runs, example search, evaluation, per-PC settings and encrypted packs to move people to another PC work.
+Fine-tuning comes next (see `docs/ROADMAP.md`).
 Developers and other agents: start with `AGENTS.md`. Setting up another PC: `docs/NEW_PC.md`.
 
 ## Quick start (Windows)
@@ -13,20 +14,25 @@ Developers and other agents: start with `AGENTS.md`. Setting up another PC: `doc
    `setup.bat --check` only reports. Run it again at any time: it only does what is still missing.
 3. In LINE for PC, open the chat, use the chat menu (top right) and choose **Save chat**. If the history is long, scroll up first so the old
    messages are loaded, because only loaded messages are saved. Keep the `.txt` file **outside this folder** (it is private).
-4. In a terminal in this folder:
+4. Double-click `chatsim-gui.bat`. The chatsim window opens. Click **Import chat…**, choose the `.txt` file, choose which name is you, and click
+   **Import**. The window then builds the example index (it offers to download the example search model first if it is missing). Choose the person
+   on the left and type. For a desktop icon, make a shortcut to `chatsim-gui.bat` (in the shortcut's properties, "Run: Minimized" hides the short
+   black flash at start).
+
+The same in a terminal in this folder:
 
 ```
 chatsim.bat sniff "C:\path\to\export.txt"
 chatsim.bat import "C:\path\to\export.txt" --me "YOUR NAME AS SHOWN IN THE EXPORT"
 chatsim.bat index PERSON
-chatsim.bat ui
+chatsim.bat gui
 ```
 
 `sniff` shows which names the file contains, so you know what to pass to `--me`. `import` saves the other person under an id made from their name
 (`chatsim.bat persons` lists them). `index` makes the example search understand meaning, not only shared words; run it again after each import.
-`ui` opens the chat page in your browser.
+`gui` opens the window (`ui` opens a chat page in your browser instead).
 
-On Linux use `./setup.sh` and `python3 run_chatsim.py ...` instead of `chatsim.bat ...`.
+On Linux use `./setup.sh` and `python3 run_chatsim.py ...` instead of `chatsim.bat ...` (the window needs `sudo apt install python3-tk` on Debian/Ubuntu).
 
 Importing a newer or overlapping export of the same chat later adds only the new messages.
 If a name contains a space, `sniff` warns and `import` stops: add `--names "Name One,Name Two"` with both full names.
@@ -34,6 +40,12 @@ If a name contains a space, `sniff` warns and `import` stops: add `--names "Name
 (it shares the saved period but almost none of the saved messages), it stops: use `--person NEW_ID` for another person, or `--merge` if it is the same chat.
 
 ## Simulate a person
+
+**Window:** double-click `chatsim-gui.bat` (or `chatsim.bat gui`). Choose a person on the left and type as yourself: the window answers the way that
+person would, bubble by bubble, using their real past replies to similar messages as examples. "Suggest my reply" flips it: you type or paste what they
+wrote and get a reply in your own style. "Another reply" tries again, "New conversation" starts over, "Copy reply" (or a right-click on a bubble) copies
+it; you send it yourself. Enter sends, Shift+Enter starts a new bubble. The menus also import chats, build the example index, change settings, and
+export or import packs. Help > How to use explains each step.
 
 **Web page:** `chatsim.bat ui` opens a page on this PC only (address `http://127.0.0.1:...`). Choose a person and type as yourself: the page answers
 the way that person would, bubble by bubble, using their real past replies to similar messages as examples. "Suggest my reply" flips it: you type what
@@ -45,6 +57,19 @@ Keep the terminal window open while you use the page; Ctrl+C there stops it.
 
 Nothing is sent to anyone and conversations are not saved. Without an NVIDIA GPU the model runs on the CPU: the first reply waits for the model
 to load (about half a minute), later replies take a few seconds. `chatsim.bat doctor` shows the hardware, the chosen models and whether Ollama answers.
+
+## Faster or better replies: change the model
+
+Bigger models write better replies but are slower; smaller ones are faster. You can change the model while chatsim runs:
+
+* **Window:** choose a model in the **Model** box at the top right. It is used from the next reply on, until the window closes; the conversation stays,
+  so "Another reply" shows how the other model answers the same message. **Models…** lists the installed models and the suggested ones, with their
+  size, whether this PC runs them well, the speed measured on this PC and a note. There you can **Use now**, **Make default** (keep it on this PC),
+  **Download…** (it asks first and shows the size), **Remove from PC…** and **Free memory**.
+* **Terminal chat:** `/model` shows the model, `/models` lists the installed ones, `/model qwen3:4b` switches, `/examples 3` changes the number of examples.
+
+The first reply after a switch loads the new model (on a PC without an NVIDIA GPU about half a minute); later replies take a few seconds.
+When the window closes, it frees the memory of the models it used.
 
 ## What you can adjust
 
@@ -92,6 +117,20 @@ The examples for these runs come only from older messages, so the program never 
 In the vault: `%LOCALAPPDATA%\chatsim` on Windows (`chatsim.bat where` prints it). Links, e-mail addresses, ID numbers and long digit strings are masked before saving (best effort).
 The vault is never part of the git repository. Delete a person with `chatsim.bat remove PERSON --yes`.
 
+## Remove chatsim from a PC
+
+Double-click `uninstall.bat` (or run it in a terminal). It removes what `setup.bat` installed and asks before each step:
+
+```
+uninstall.bat --check     # only list what would be removed
+uninstall.bat             # the models chatsim uses, then the private Python environment .venv
+uninstall.bat --ollama    # also uninstall Ollama itself (other programs may use it)
+uninstall.bat --data      # also delete the saved people and this PC's settings (you type DELETE to confirm)
+```
+
+Models that chatsim does not use are kept. Your saved people stay unless you add `--data`; export packs first if you want to keep a copy.
+The code folder stays too: delete it yourself at the end. On Linux: `./uninstall.sh`.
+
 ## Tests
 
 ```
@@ -99,4 +138,4 @@ The vault is never part of the git repository. Delete a person with `chatsim.bat
 ```
 
 All test data is invented. The tests use a fake Ollama server, so they need neither Ollama nor a network. With the system Python (`py -3 -m unittest ...`)
-the pack tests are skipped, because `cryptography` is only in `.venv`.
+the pack tests are skipped, because `cryptography` is only in `.venv`. The window tests open a hidden window; they are skipped where that is not possible.

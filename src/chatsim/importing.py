@@ -1,0 +1,196 @@
+"""Reading a chat export and preparing an import: shared by `chatsim import`/`sniff` and the desktop window.
+
+The pipeline is the contract in AGENTS.md section 7: decode -> detect + parse -> stop on uncertain names ->
+drop empty -> redact -> seq numbers -> Vault.add_import. Nothing here prints or logs message text.
+"""
+from __future__ import annotations
+
+import codecs
+import hashlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .clean import assign_seq, redact_messages, redaction_profile
+from .importers import IMPORTERS, ImporterError, detect, parser_id
+from .models import KIND_EMPTY, Message
+from .store import Vault, slugify
+
+# An import into a saved person stops when the file has at least this many messages inside the
+# saved period and fewer than half of them are saved already: an export of the same chat repeats
+# the saved messages there, a different chat with someone of the same display name does not (D20).
+SAME_CHAT_MIN_OVERLAP = 3
+SAME_CHAT_MIN_SHARE = 0.5
+
+
+def read_export(path: Path) -> Tuple[str, bytes]:
+    """Read an export file as text (UTF-8 with or without BOM, or UTF-16 with BOM)."""
+    raw = Path(path).read_bytes()
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16"), raw
+    try:
+        return raw.decode("utf-8-sig"), raw
+    except UnicodeDecodeError as exc:
+        raise ImporterError("The file is not UTF-8 text. Re-export it, or convert it to UTF-8 first.") from exc
+
+
+def fmt_counts(d: Dict[str, int]) -> str:
+    return ", ".join(f"{k} {v}" for k, v in d.items()) or "-"
+
+
+def events_text(system_events: int, events: Dict[str, int]) -> str:
+    """'3 (gift 1, unsent 2)': LINE notices that were skipped, by type."""
+    return f"{system_events}" + (f" ({fmt_counts(events)})" if events else "")
+
+
+def _kinds(messages: Sequence[Message]) -> Dict[str, int]:
+    kinds: Dict[str, int] = {}
+    for m in messages:
+        kinds[m.kind] = kinds.get(m.kind, 0) + 1
+    return dict(sorted(kinds.items()))
+
+
+@dataclass
+class Sniff:
+    """What an export contains (counts and names only)."""
+    file_name: str
+    size: int
+    lines: int
+    scores: Dict[str, float]
+    format: str = ""
+    error: str = ""
+    participants: Dict[str, int] = field(default_factory=dict)     # name -> messages
+    messages: int = 0
+    kinds: Dict[str, int] = field(default_factory=dict)
+    system_events: int = 0
+    events: Dict[str, int] = field(default_factory=dict)
+    warnings: List[str] = field(default_factory=list)
+    uncertain_names: List[str] = field(default_factory=list)
+
+
+def sniff_file(path: Path, names: Optional[Sequence[str]] = None) -> Sniff:
+    path = Path(path)
+    text, raw = read_export(path)
+    line_count = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
+    s = Sniff(path.name, len(raw), line_count, {name: imp.sniff(text) for name, imp in IMPORTERS.items()})
+    try:
+        importer = detect(text)
+    except ImporterError as exc:
+        s.error = str(exc)
+        return s
+    s.format = importer.name
+    result = importer.parse(text, names=list(names) if names else None)
+    for m in result.messages:
+        s.participants[m.sender] = s.participants.get(m.sender, 0) + 1
+    s.messages = len(result.messages)
+    s.kinds = _kinds(result.messages)
+    s.system_events, s.events = result.system_events, dict(result.events)
+    s.warnings, s.uncertain_names = list(result.warnings), list(result.uncertain_names)
+    return s
+
+
+@dataclass
+class ImportPlan:
+    """A checked import that has not been saved yet (`save_import` saves it)."""
+    raw: bytes
+    format: str
+    parser: str
+    redact_mode: str
+    profile: str
+    participants: List[str]
+    me: str
+    other: str
+    pid: str
+    parsed: int
+    dropped_empty: int
+    system_events: int
+    events: Dict[str, int]
+    redactions: Dict[str, int]
+    messages: List[Message]
+    plan: Dict[str, Any]           # Vault.plan_import: exists, saved_total, would_add, duplicates, ...
+    warnings: List[str]
+
+    @property
+    def kinds(self) -> Dict[str, int]:
+        return _kinds(self.messages)
+
+    @property
+    def another_chat(self) -> bool:
+        """True when the file looks like a different chat with someone of the same name (D20)."""
+        n = self.plan["in_saved_period"]
+        return bool(self.plan["exists"]) and n >= SAME_CHAT_MIN_OVERLAP and \
+            self.plan["duplicates_in_saved_period"] < SAME_CHAT_MIN_SHARE * n
+
+    def another_chat_text(self) -> str:
+        return (f"{self.plan['in_saved_period']} messages of this file fall in the period already saved for '{self.pid}', "
+                f"but only {self.plan['duplicates_in_saved_period']} of them are saved: this looks like a different chat "
+                f"with someone of the same name.")
+
+
+def prepare_import(
+    vault: Vault,
+    path: Path,
+    me: str,
+    person: Optional[str] = None,
+    names: Optional[Sequence[str]] = None,
+    redact: str = "standard",
+    fmt: str = "auto",
+    on_warning: Optional[Callable[[str], None]] = None,
+) -> ImportPlan:
+    """Parse, check, redact and compare with the vault; raises ImporterError when the import must stop."""
+    text, raw = read_export(Path(path))
+    importer = detect(text) if fmt == "auto" else IMPORTERS[fmt]
+    result = importer.parse(text, names=[n for n in names] if names else None)
+    for w in result.warnings:
+        if on_warning is not None:
+            on_warning(w)
+    if result.uncertain_names:
+        raise ImporterError(
+            f"The name(s) {', '.join(result.uncertain_names)} may be cut at a space, which would store the rest "
+            'of the name at the start of every message. Pass both names with --names "Name One,Name Two" '
+            "(full names, exactly as LINE shows them)."
+        )
+    if len(result.participants) != 2:
+        raise ImporterError(
+            f"Found {len(result.participants)} participants ({', '.join(result.participants) or 'none'}). "
+            "Only one-to-one chats (exactly 2 people) are supported for now; "
+            "group chats are planned (docs/ROADMAP.md, P8)."
+        )
+    me = me.strip()
+    if me not in result.participants:
+        raise ImporterError(f"--me '{me}' is not one of the participants: {', '.join(result.participants)}")
+    other = next(p for p in result.participants if p != me)
+    kept = [m for m in result.messages if m.kind != KIND_EMPTY]
+    redacted, red = redact_messages(kept, redact)
+    messages = assign_seq(redacted)
+    pid = slugify(person) if person else slugify(other)
+    parser = parser_id(importer)
+    profile = redaction_profile(redact)
+    plan = vault.plan_import(pid, me_name=me, participants=result.participants, messages=messages,
+                             redaction_profile=profile, parser=parser)
+    return ImportPlan(
+        raw=raw, format=result.format, parser=parser, redact_mode=redact, profile=profile,
+        participants=list(result.participants), me=me, other=other, pid=pid, parsed=len(result.messages),
+        dropped_empty=len(result.messages) - len(kept), system_events=result.system_events,
+        events=dict(result.events), redactions=red, messages=messages, plan=plan, warnings=list(result.warnings),
+    )
+
+
+def save_import(vault: Vault, p: ImportPlan) -> Dict[str, Any]:
+    """Save a prepared import (merge by message key). Returns Vault.add_import's counts."""
+    info = {
+        "sha256": hashlib.sha256(p.raw).hexdigest(),
+        "bytes": len(p.raw),
+        "format": p.format,
+        "parser": p.parser,
+        "parsed": p.parsed,
+        "dropped_empty": p.dropped_empty,
+        "system_events": p.system_events,
+        "events": p.events,
+        "redact_mode": p.redact_mode,
+        "redactions": p.redactions,
+    }
+    return vault.add_import(
+        p.pid, display_name=p.other, me_name=p.me, participants=p.participants, source_format=p.format,
+        messages=p.messages, import_info=info, redaction_profile=p.profile, parser=p.parser,
+    )
