@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequ
 
 from .clean import iter_exchanges, merge_bursts, sessionize
 from .models import Exchange, Message, Turn
-from .prompts import check_role, colon, detect_language, labels, someone, system_prompt
+from .prompts import check_role, colon, context_lines, detect_language, labels, someone, system_prompt
 from .store import KIND_GROUP     # person.json "kind" of a group chat; a chat of two has no "kind"
 
 DEFAULT_CONTEXT_TURNS = 4
@@ -44,6 +44,11 @@ class Person:
     @property
     def me(self) -> str:
         return self.meta["me_name"]
+
+    @property
+    def note(self) -> str:
+        """The owner's note about this chat (person.json "note", D40); '' if none. Private, like the messages."""
+        return str(self.meta.get("note") or "").strip()
 
     @property
     def is_group(self) -> bool:
@@ -269,13 +274,16 @@ def line_labeller(person: Person, language: Optional[str] = None) -> Optional[Ca
 
 
 def iter_chats(exchanges: Iterable[Exchange], responder: str, role: str, language: str,
-               person: Optional[Person] = None) -> Iterator[Dict[str, Any]]:
-    """Chat records for fine-tuning. Pass `person` for a group chat (its prompt and the names before the lines)."""
+               person: Optional[Person] = None, time_in_prompt: bool = False) -> Iterator[Dict[str, Any]]:
+    """Chat records for fine-tuning. Pass `person` for a group chat (its prompt and the names before the lines) and
+    for its note; `time_in_prompt` adds each reply's date and time. Both as the runtime adds them (D40)."""
     speaker = person.speaker(role) if person is not None else None
     system = system_prompt(role, language, speaker)
+    note = person.note if person is not None else ""
     label_of = line_labeller(person, language) if person is not None else None
     for ex in exchanges:
-        yield to_chat(ex, responder, system, label_of)
+        extra = context_lines(language, ex.reply.start if time_in_prompt else None, note)
+        yield to_chat(ex, responder, system + "\n" + extra if extra else system, label_of)
 
 
 def person_split(

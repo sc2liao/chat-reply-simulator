@@ -49,7 +49,8 @@ class Runtime:
         return {"temperature": self.settings["temperature"], "max_reply_tokens": self.settings["max_reply_tokens"],
                 "live_turns": self.settings["live_turns"], "refresh": self.refresh,
                 "keep_alive": self.keep_alive, "cpu_threads": self.settings["cpu_threads"],
-                "preload": bool(self.settings.get("preload", True))}
+                "preload": bool(self.settings.get("preload", True)),
+                "time_in_prompt": bool(self.settings.get("time_in_prompt", True))}
 
     @property
     def keep_alive(self):
@@ -113,7 +114,7 @@ def make_simulator(
         examples=rt.examples, temperature=opts["temperature"], max_reply_tokens=opts["max_reply_tokens"],
         live_turns=opts["live_turns"], example_context_turns=EXAMPLE_CONTEXT_TURNS,
         refresh=refresh or opts["refresh"], keep_alive=opts["keep_alive"], cpu_threads=opts["cpu_threads"],
-        preload=opts["preload"],
+        preload=opts["preload"], time_in_prompt=opts["time_in_prompt"],
     )
 
 

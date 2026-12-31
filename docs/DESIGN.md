@@ -43,7 +43,8 @@ Settings (`settings.py`, `chatsim settings KEY VALUE`): `ollama_url` (default `h
 is refused unless `allow_remote_ollama` is true, because chats would leave the PC, decision D26), `tier`, `chat_model`, `embedding_model`,
 `examples`, `examples_refresh`, `temperature` (0.8), `max_reply_tokens` (120), `live_turns` (8), `timeout_s` (300),
 the resource settings `cpu_threads` (0 = Ollama decides) and `keep_alive` (`10m`) (section 7, decision D30), and `preload` (true: load the chat
-model in the background when a conversation opens, section 6, decision D38).
+model in the background when a conversation opens, section 6, decision D38) and `time_in_prompt` (true: the date and time in the
+prompt, section 6, decision D40).
 Command-line options beat settings, settings beat the hardware tier.
 
 ## 3. Data model (`models.py`)
@@ -64,7 +65,8 @@ Command-line options beat settings, settings beat the hardware tier.
 or the group's name), `me_name`, `participants` (every sender; in a group new members are added at the end), `source_format`,
 `parser` (importer name and version, e.g. `line_pc-v3`), `redaction_profile`, `created`, `updated`, `first_ts`, `last_ts`,
 `counts` (`total` + per kind), `imports[]` (sha256, bytes, format, parser, parsed, added, duplicates, dropped_empty, system_events,
-events (skipped notices by type), redact_mode, redactions, at).
+events (skipped notices by type), redact_mode, redactions, at), and `note` when the owner wrote one (`chatsim note`, at most 500
+characters, decision D40). The note is the owner's text about a real person: private like the messages, never printed by agents.
 
 Importing into a saved person: `import` says whether it creates a new person or adds to a saved one (with the saved count and period).
 It stops when at least 3 of the file's messages fall inside the saved period but fewer than half of those are saved already:
@@ -135,7 +137,8 @@ At chat time (`simulate.Simulator`, `retrieve.ExamplePicker`, `runtime.picker_fa
      `chat` prints which search it uses and why, one line per role (no chat content). `none` gives no examples (to measure what they add).
 3. **Select** (`retrieve.select`): the `examples` best (tier, settings or `--examples`) by score plus a small bonus for newer exchanges
    (at most 0.05 for the newest), never the same reply or the same context twice. The most similar example comes last, nearest to the live conversation.
-4. **Prompt** (`simulate.build_messages`): the system message is the role's prompt (`prompts.py`) followed by the examples
+4. **Prompt** (`simulate.build_messages`): the system message is the role's prompt (`prompts.py`), then the context lines
+   (`prompts.context_lines`, D40: the date and time, and the owner's note), then the examples
    (each: its last 2 context turns and the real reply, one bubble per line with labels). Then the last 8 live turns (`live_turns`)
    as user/assistant messages: the simulated side is the assistant, turns of the same side in a row are joined, and it starts with a user message.
 5. **Call** Ollama's native `/api/chat` with `think: false`, streamed, temperature 0.8, top_p 0.9, at most 120 reply tokens (`max_reply_tokens`),
@@ -200,10 +203,19 @@ Both embedding models find the meaning even when no word is shared, which word o
 it is half the download (0.6 GB instead of 1.2 GB) and did best on the two-turn queries the program actually sends. These are small invented tests.
 The final choice is made on the real chat, by the owner, with `eval-generate`, `eval-style` and `blind-test` (section 13).
 
-**Ideas not built yet** (each is a small change; pick them up when the owner asks):
-* a per-person note ("about this person": age, relation, how they usually talk), stored in the vault and added to the system prompt;
-* the current date and time in the prompt, so a reply fits the time of day ("good night" at 23:00);
-* a slightly higher temperature for "Another reply" / `/regen`, so a second answer differs more from the first.
+**Context lines** (decision D40, built 2027-01-01 from the ideas list). After the system prompt come up to two lines:
+* the date and time, e.g. `現在是 2026-03-06（星期五）23:05。` / `It is now Friday, 2026-03-06, 23:05.`, so a reply fits the time
+  of day ("good night" at 23:00). Setting `time_in_prompt` (default true). Without a GPU (`examples_refresh` `start`) the time is fixed
+  with the examples at the first message and kept until `/clear`, so the start of the prompt stays the same and Ollama's cache still works;
+  with a GPU it is read for every message. `eval-generate` and `blind-test` give the time of the held-out reply, not today's.
+* the owner's note about the chat, e.g. `關於這段對話的背景：大學同學，講話很直接` (`chatsim note PERSON "TEXT"`, or Person > Note about
+  this person… in the window; stored in `person.json`, carried in packs; a merge from a pack takes the pack's note only when this PC has none).
+
+`export-finetune` writes the same lines into every record (each with its own reply's time, and the note), and its `.meta.json` says
+which (`"prompt": {"time": true, "note": false}`), so a fine-tuned model sees at chat time what it was trained with (D22).
+
+**Another reply** (`/regen`, the window's button, the web page): the temperature is 0.2 higher than the setting (at most 1.5), so the
+new answer differs more from the one it replaces (`simulate.REGEN_STEP`).
 
 Risks still open: replies are often very short, so the previous turns matter more than any "personality" description;
 stickers and photos that text cannot express (the owner kept placeholders like `[sticker]` in replies, Q6); and how well the small tiers (qwen3:1.7b, 4b) follow the examples (not measured yet).

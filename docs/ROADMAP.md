@@ -41,6 +41,9 @@ Goal: a trustworthy way to measure replies, and the training file format for fin
 Acceptance: unit tests on invented chats; every test-split reply is later than every train-split reply; CLI prints counts only;
 dataset files are written only inside the vault (never the repo); docs updated (DESIGN section 11, decision log).
 
+Later (2027-01-01, D40): each record's system message carries the same date-and-time and note lines as the prompt at chat time;
+the `.meta.json` says which (`"prompt"`), so a fine-tune (P5) knows the prompt it was trained with.
+
 ---
 
 ## P3 Runtime with Ollama - DONE (2026-12-31)
@@ -62,6 +65,8 @@ already imitates the person without any model download (DESIGN section 6, D24). 
 Replies stream bubble by bubble. The manual run (qwen3:8b on a CPU, invented data) is in the AGENTS.md handoff log.
 Later (2027-01-01, D38): the models load in the background when a conversation opens (setting `preload`); without a GPU the first reply
 came after 6.5 s instead of 23.3 s when the owner typed for 20 s (DESIGN section 6).
+Later (2027-01-01, D40): the date and time (setting `time_in_prompt`) and the owner's note about the chat (`chatsim note`, the window's
+Person menu) follow the system prompt; "Another reply" and `/regen` use a slightly higher temperature, so the second answer differs more.
 
 ---
 

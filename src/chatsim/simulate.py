@@ -11,16 +11,19 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from .dataset import Person, bubble_text
 from .llm import ChatResult, OllamaClient, OllamaError, same_model, strip_think
 from .metrics import simplified_to_traditional
 from .models import Exchange
-from .prompts import LANG_ZH_HANT, check_role, colon, examples_intro, labels, system_prompt
+from .prompts import LANG_ZH_HANT, check_role, colon, context_lines, examples_intro, labels, system_prompt
 from .retrieve import Dialog, ExamplePicker, render_dialog, turn_dialog
 
 MAX_BUBBLES = 5
+REGEN_STEP = 0.2             # "Another reply" / /regen: a little more variety than the first answer
+MAX_TEMPERATURE = 1.5        # the highest temperature the settings allow
 _LABEL_WORDS = ("對方", "我", "Them", "Me", "them", "me", "THEM", "ME")
 _LABEL_RE = re.compile(r"^\s*(?:對方|我|Them|Me|them|me|THEM|ME)\s*[:：]\s*")
 _QUOTES = {"「": "」", "『": "』", '"': '"', "“": "”"}
@@ -74,11 +77,17 @@ def build_messages(
     language: str,
     live_turns: int = 8,
     example_context_turns: int = 2,
+    now: Optional[str] = None,
+    note: str = "",
 ) -> List[Dict[str, str]]:
     """Chat messages for Ollama. The side being simulated (`role`) is the assistant.
-    In a group chat the user lines start with the writer's name, as in the datasets."""
+    In a group chat the user lines start with the writer's name, as in the datasets.
+    `now` ("YYYY-MM-DDTHH:MM") and `note` add the context lines after the system prompt (prompts.context_lines, D40)."""
     lab = person.speaker_labels(labels(language)) if person.is_group else None
     system = base_system(person, role, language)
+    extra = context_lines(language, now, note)
+    if extra:
+        system += "\n" + extra
     if examples:
         system += "\n\n" + examples_block(examples, person, role, language, example_context_turns)
     msgs: List[Dict[str, str]] = [{"role": "system", "content": system}]
@@ -167,11 +176,15 @@ class Simulator:
         keep_alive: Union[str, int] = "10m",
         cpu_threads: int = 0,
         preload: bool = False,
+        time_in_prompt: bool = False,
+        clock: Optional[Callable[[], str]] = None,
     ):
         """refresh: "turn" = new examples for every message (most relevant); "start" = examples chosen for the
         first message and kept until reset(), so the prompt start stays the same and Ollama can reuse its
         cache: on a PC without a GPU this turns ~10 s of prompt reading per message into well under a second.
-        preload: start_warm_up() loads the models in the background (the setting `preload`, D38)."""
+        preload: start_warm_up() loads the models in the background (the setting `preload`, D38).
+        time_in_prompt: the prompt says the date and time (D40); `clock` gives "YYYY-MM-DDTHH:MM" (default: now).
+        The time is kept with the examples (refresh "start"), so the start of the prompt stays the same."""
         if refresh not in ("turn", "start"):
             raise ValueError("refresh must be 'turn' or 'start'")
         self.person = person
@@ -189,7 +202,9 @@ class Simulator:
         self.keep_alive = keep_alive
         self.cpu_threads = cpu_threads
         self.preload = preload
-        self._kept: Dict[str, List[Exchange]] = {}
+        self.time_in_prompt = time_in_prompt
+        self.clock = clock or (lambda: datetime.now().strftime("%Y-%m-%dT%H:%M"))
+        self._kept: Dict[str, Tuple[List[Exchange], Optional[str]]] = {}     # role -> (examples, time in the prompt)
         self._warming = threading.Lock()          # held while warm_up loads the models; reply() waits for it
         self.label_re = label_pattern(person.members) if person.is_group else _LABEL_RE
 
@@ -202,23 +217,27 @@ class Simulator:
         """Forget the kept examples (a new conversation starts)."""
         self._kept.clear()
 
-    def messages_for(self, transcript: Sequence[LiveTurn], role: str) -> Tuple[List[Dict[str, str]], List[Exchange]]:
+    def messages_for(self, transcript: Sequence[LiveTurn], role: str,
+                     now: Optional[str] = None) -> Tuple[List[Dict[str, str]], List[Exchange]]:
+        """The messages for a reply and the examples in them. `now`: the time to put in the prompt instead of the
+        clock's (evaluation: the time of the held-out reply)."""
         picker = self.picker(role)
-        if not picker:
-            examples: List[Exchange] = []
-        elif self.refresh == "start" and role in self._kept:
-            examples = self._kept[role]
+        if self.refresh == "start" and role in self._kept:
+            examples, when = self._kept[role]
         else:
-            examples = picker.pick(live_dialog(transcript, self.person), self.examples)
-            self._kept[role] = examples
+            examples = picker.pick(live_dialog(transcript, self.person), self.examples) if picker else []
+            when = self.clock() if self.time_in_prompt else None
+            self._kept[role] = (examples, when)
+        if now is not None:
+            when = now if self.time_in_prompt else None
         msgs = build_messages(self.person, role, transcript, examples, self.language,
-                              self.live_turns, self.example_context_turns)
+                              self.live_turns, self.example_context_turns, now=when, note=self.person.note)
         return msgs, examples
 
-    def options(self, num_predict: Optional[int] = None) -> Dict[str, Any]:
+    def options(self, num_predict: Optional[int] = None, temperature: Optional[float] = None) -> Dict[str, Any]:
         """Ollama options of a reply. The warm-up uses the same ones: another num_thread would load the model again."""
-        options: Dict[str, Any] = {"temperature": self.temperature, "top_p": 0.9,
-                                   "num_predict": num_predict or self.max_reply_tokens}
+        options: Dict[str, Any] = {"temperature": self.temperature if temperature is None else temperature,
+                                   "top_p": 0.9, "num_predict": num_predict or self.max_reply_tokens}
         if self.cpu_threads:
             options["num_thread"] = self.cpu_threads
         return options
@@ -291,12 +310,15 @@ class Simulator:
         transcript: Sequence[LiveTurn],
         role: str,
         on_bubble: Optional[Callable[[str], None]] = None,
+        temperature: Optional[float] = None,
+        now: Optional[str] = None,
     ) -> Tuple[List[str], ChatResult]:
-        """The simulated reply of `role` to the conversation so far, as bubbles."""
-        msgs, _ = self.messages_for(transcript, role)
+        """The simulated reply of `role` to the conversation so far, as bubbles. `temperature`: instead of the
+        setting (Another reply); `now`: the time for the prompt (see messages_for)."""
+        msgs, _ = self.messages_for(transcript, role, now)
         with self._warming:           # a warm-up still loading the model: the reply would wait for the load anyway
             pass
-        options = self.options()
+        options = self.options(temperature=temperature)
         if on_bubble is None:
             result = self.client.chat(self.model, msgs, options=options, keep_alive=self.keep_alive)
             return split_bubbles(result.text, self.language, self.label_re), result
@@ -342,8 +364,11 @@ class Conversation:
             self.transcript.pop()
         return bool(self.transcript)
 
-    def reply(self, on_bubble: Optional[Callable[[str], None]] = None) -> Tuple[List[str], ChatResult]:
-        bubbles, result = self.sim.reply(self.transcript, self.mode, on_bubble=on_bubble)
+    def reply(self, on_bubble: Optional[Callable[[str], None]] = None, regen: bool = False) -> Tuple[List[str], ChatResult]:
+        """The next simulated reply. `regen` (Another reply, /regen): a slightly higher temperature, so the new
+        answer differs more from the one it replaces."""
+        temperature = min(self.sim.temperature + REGEN_STEP, MAX_TEMPERATURE) if regen else None
+        bubbles, result = self.sim.reply(self.transcript, self.mode, on_bubble=on_bubble, temperature=temperature)
         if bubbles:
             self.transcript.append(LiveTurn(self.mode, bubbles))
         return bubbles, result
@@ -446,8 +471,8 @@ def run_chat(
         else:
             conv.add_typed([line])
         label = "them" if conv.mode == "them" else "me (suggestion)"
-        try:
-            bubbles, result = conv.reply(on_bubble=lambda b: print_fn(f"{label}> {b}"))
+        try:                                   # only /regen gets here among the commands
+            bubbles, result = conv.reply(on_bubble=lambda b: print_fn(f"{label}> {b}"), regen=line.startswith("/"))
         except OllamaError as exc:
             print_fn(f"error: {exc}")
             print_fn("(type /regen to try again)")

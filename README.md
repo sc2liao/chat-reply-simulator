@@ -66,8 +66,13 @@ Keep the terminal window open while you use the page; Ctrl+C there stops it.
 **Terminal:** `chatsim.bat chat PERSON`. `/mode` switches to "suggest my reply", `/regen` gives another reply, `/clear` starts over,
 `/timing` shows the speed, `/quit` leaves.
 
-Nothing is sent to anyone and conversations are not saved. Without an NVIDIA GPU the model runs on the CPU: the first reply waits for the model
-to load (about half a minute), later replies take a few seconds. `chatsim.bat doctor` shows the hardware, the chosen models and whether Ollama answers.
+Nothing is sent to anyone and conversations are not saved. Without an NVIDIA GPU the model runs on the CPU: it takes about 15 s to load, so chatsim
+starts loading it as soon as a conversation opens, while you type (setting `preload`). Later replies take a few seconds. "Another reply" (`/regen`)
+answers with a little more variety than the first try. `chatsim.bat doctor` shows the hardware, the chosen models and whether Ollama answers.
+
+**A note about the person** helps the replies fit: who they are to you, their age, how they usually talk. Window: Person > Note about this person…;
+terminal: `chatsim.bat note PERSON "大學同學，講話很直接"` (show it with `chatsim.bat note PERSON`, remove it with `--clear`). The prompt also
+tells the model the date and time, so a reply fits the time of day (setting `time_in_prompt`).
 
 ## Faster or better replies: change the model
 
@@ -98,6 +103,7 @@ When the window closes, it frees the memory of the models it used.
 | `cpu_threads` | 0 (Ollama decides) | fewer threads keep the PC responsive while a reply is written; replies get slower |
 | `keep_alive` | `10m` | how long the model stays in memory after use; `0` frees the memory at once, `1h` avoids reloading |
 | `preload` | `true` | load the chat model in the background as soon as a conversation opens, so the first reply comes sooner; `false` waits for the first message |
+| `time_in_prompt` | `true` | tell the model the date and time, so replies fit the time of day; the fine-tuning datasets get the same line |
 | `embedding_model` | `qwen3-embedding:0.6b` | the model behind the example search; keep it the same on every PC (`bge-m3` is the alternative; run `index PERSON --rebuild` after a change) |
 | `ollama_url`, `timeout_s` | this PC, 300 s | where Ollama runs and how long to wait. Another machine is refused unless you set `allow_remote_ollama true` (the chats would leave this PC) |
 

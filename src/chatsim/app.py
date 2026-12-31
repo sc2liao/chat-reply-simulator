@@ -38,6 +38,7 @@ SETTING_LABELS = (
     ("cpu_threads", "CPU threads (0 = automatic)"),
     ("keep_alive", "Keep the model in memory for"),
     ("preload", "Load the model when a chat opens"),
+    ("time_in_prompt", "Tell the model the date and time"),
     ("embedding_model", "Example search model"),
     ("tier", "Hardware tier"),
     ("ollama_url", "Ollama address"),
@@ -96,6 +97,17 @@ class Core:
 
     def remove_person(self, pid: str) -> None:
         self.vault.remove_person(pid)
+
+    def note(self, pid: str) -> str:
+        """The owner's note about a saved chat ('' if none)."""
+        return str(self.vault.load_meta(pid).get("note") or "")
+
+    def set_note(self, pid: str, text: str, person: Optional[Person] = None) -> str:
+        """Save the note (D40); `person` (an open conversation's) gets it too, so its next prompt carries it."""
+        meta = self.vault.set_note(pid, text)
+        if person is not None and person.pid == pid:
+            person.meta["note"] = meta.get("note", "")         # shared with the copies made by Person.choose
+        return meta.get("note", "")
 
     # ------------------------------------------------------------ status and models
     def overview(self) -> Dict[str, Any]:

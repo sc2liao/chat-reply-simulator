@@ -33,6 +33,8 @@ SPEC: Dict[str, Tuple[Any, type, str]] = {
     "keep_alive": ("10m", str, "how long a model stays in memory after use, e.g. 10m or 1h; 0 = free the memory at once"),
     "preload": (True, bool, "load the chat model in the background when a conversation opens, so the first reply "
                             "comes sooner (the memory is used from then on)"),
+    "time_in_prompt": (True, bool, "tell the model the date and time, so replies fit the time of day "
+                                   "(also in the fine-tuning datasets)"),
 }
 DEFAULTS: Dict[str, Any] = {k: v[0] for k, v in SPEC.items()}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}

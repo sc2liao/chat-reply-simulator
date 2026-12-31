@@ -23,6 +23,7 @@ from .models import Message
 SCHEMA_VERSION = 1
 KIND_PERSON = "person"       # a chat of two (person.json has no "kind")
 KIND_GROUP = "group"         # a group chat (D37): "kind": "group"
+NOTE_MAX = 500               # characters of the owner's note (D40): every prompt carries it (slow without a GPU)
 _RESERVED = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} | {f"lpt{i}" for i in range(1, 10)}
 _ID_RE = re.compile(r"[\w\-]{1,64}")   # used with fullmatch: "$" would also accept a final "\n"
 
@@ -364,6 +365,20 @@ class Vault:
             "already_imported": already,
             "meta": meta,
         }
+
+    def set_note(self, pid: str, note: str) -> Dict[str, Any]:
+        """Save the owner's note about a chat (person.json "note", D40); '' removes it. Returns the new metadata."""
+        meta = self.load_meta(pid)
+        note = (note or "").strip()
+        if len(note) > NOTE_MAX:
+            raise StoreError(f"The note is too long: {len(note)} characters, at most {NOTE_MAX}.")
+        if note:
+            meta["note"] = note
+        else:
+            meta.pop("note", None)
+        meta["updated"] = _now()
+        _atomic_write(self.person_dir(pid) / "person.json", json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+        return meta
 
     def remove_person(self, pid: str) -> None:
         pdir = self.person_dir(pid)

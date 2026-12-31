@@ -86,7 +86,7 @@ sides: the Ollama tag with its digest, and the Hugging Face repository with its 
 | Data | `them-train.jsonl`; its newest 5% by time is the validation slice; the test split is used only by the gate (section 9) | the time split keeps the test fair (DESIGN section 11) |
 | What is learned | prompt = every message but the last; completion = the last one (the person's reply); the loss counts the completion only | earlier assistant turns are real messages of the person too, but each is also the reply of its own record: learning them again would count the same message several times |
 | Chat template | the base model's own template, thinking off (Qwen3: `enable_thinking=False`) | must match what Ollama sends with `think: false` (D24); the smoke test checks it (section 10) |
-| System prompt | as in the records (`prompts.py`, D22) | the runtime sends the same text |
+| System prompt | as in the records (`prompts.py`, D22), with the context lines the records carry (date and time, note; D40, `.meta.json` `"prompt"`) | the runtime sends the same text; train and serve with the same `time_in_prompt` setting and note |
 | Method | QLoRA: the base in 4-bit NF4 with double quantization, computing in bf16 (fp16 on GPUs older than RTX 30xx, which have no bf16) | fits an 8B base on a mid-range GPU |
 | | plain LoRA on the 16-bit base when the GPU has room (roughly 2.5 times the 16-bit size) | Ollama's import guide advises adapters that are not QLoRA for its `ADAPTER` line (section 8) |
 | LoRA | rank 16, alpha 32, dropout 0.05, all linear layers of attention and MLP (`q_proj k_proj v_proj o_proj gate_proj up_proj down_proj`), no bias | common defaults; enough to learn a writing style |

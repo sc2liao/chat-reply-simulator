@@ -31,7 +31,7 @@ from .pack import MIN_PASSPHRASE, PackError
 from .runtime import SetupError, uses_index
 from .settings import SettingsError
 from .setup_pc import models_dir
-from .store import StoreError, Vault, slugify
+from .store import NOTE_MAX, StoreError, Vault, slugify
 
 SAFE_ERRORS = (ImporterError, OllamaError, PackError, SettingsError, SetupError, StoreError, OSError, ValueError)
 
@@ -63,12 +63,15 @@ HELP_TEXT = """How to use chatsim
 3. Choose the person on the left and type.
    Simulate them: you write as yourself; the program answers the way the person would.
    Suggest my reply: you type or paste what the person wrote; the program suggests your answer.
-   Enter sends. Shift+Enter starts a new bubble. "Another reply" tries again.
+   Enter sends. Shift+Enter starts a new bubble. "Another reply" tries again, with a little more variety.
    Right-click a bubble, or click "Copy reply", to copy it. You send it yourself: chatsim never sends anything.
 
 4. Faster or better replies. Choose a model at the top right: bigger models write better replies but are slower.
    "Models…" shows which models suit this PC, downloads new ones and removes old ones.
    Settings changes the number of examples, the variety of replies and how much of the PC the model may use.
+
+5. A note about the person (Person > Note about this person…): who they are to you, their age, how they
+   usually talk. It goes into every prompt, so the replies fit better. The prompt also says the date and time.
 
 Conversations are not saved. The saved people stay in this PC's data folder (File > Open the data folder).
 To take a person to another PC: File > Export person to a pack, then File > Import a person pack there.
@@ -564,6 +567,7 @@ class App:
         m.add_cascade(label="File", menu=f)
         p = tk.Menu(m, tearoff=0)
         p.add_command(label="Build example index", command=self.build_index)
+        p.add_command(label="Note about this person…", command=self.open_note)
         p.add_command(label="Remove person…", command=self.remove_person)
         m.add_cascade(label="Person", menu=p)
         mm = tk.Menu(m, tearoff=0)
@@ -843,9 +847,9 @@ class App:
         if not conv.drop_last_reply():
             self.set_activity("Nothing to answer yet: type a message first")
             return
-        self._reply()
+        self._reply(regen=True)
 
-    def _reply(self) -> None:
+    def _reply(self, regen: bool = False) -> None:
         conv, cid, core = self.conv, self.conv_id, self.core
         side = side_of(conv.mode)
         group = self.new_group()
@@ -858,7 +862,7 @@ class App:
 
         def on_bubble(text: str) -> None:              # background thread
             self.post(lambda: self._bubble(cid, group, side, text, count))
-        self.run_bg(lambda: conv.reply(on_bubble=on_bubble), done=lambda r: self._reply_done(cid, group, model, r),
+        self.run_bg(lambda: conv.reply(on_bubble=on_bubble, regen=regen), done=lambda r: self._reply_done(cid, group, model, r),
                     fail=lambda e: self._reply_failed(cid, e))
 
     def _bubble(self, cid: int, group: int, side: str, text: str, count: List[int]) -> None:
@@ -1057,6 +1061,12 @@ class App:
             else:
                 self.show_error(exc)
         self.run_bg(lambda: core.build_index(pid, progress), done=done, fail=fail)
+
+    def open_note(self) -> Optional["NoteDialog"]:
+        pid = self.selected_pid()
+        if self.core is None or pid is None:
+            return None
+        return NoteDialog(self, pid)
 
     def open_import(self, path: Optional[Path] = None) -> Optional["ImportDialog"]:
         if self.core is None or self.busy:
@@ -1538,12 +1548,58 @@ class ModelsDialog(tk.Toplevel):
         self.app.run_bg(lambda: core.delete_model(e.tag), done=done, fail=lambda exc: self.app.show_error(exc, parent=self))
 
 
+class NoteDialog(tk.Toplevel):
+    """The owner's note about a saved chat (D40): who they are, how they talk. It goes into every prompt."""
+
+    def __init__(self, app: App, pid: str):
+        super().__init__(app.root)
+        self.app, self.pid = app, pid
+        px = app.px
+        name = next((p["name"] for p in app.persons if p["id"] == pid), pid)
+        self.title(f"Note about {name}")
+        self.transient(app.root)
+        body = ttk.Frame(self, padding=px(14))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="A few words about this chat: who they are to you, their age, how they usually talk. chatsim "
+                             "puts it into every prompt (and into the fine-tuning data), so the replies fit better. "
+                             f"At most {NOTE_MAX} characters. It stays on this PC and travels only inside packs.",
+                  wraplength=px(520), justify="left").pack(anchor="w", pady=(0, px(8)))
+        self.text = tk.Text(body, width=60, height=6, wrap="word", undo=True, font=app.f_chat)
+        self.text.pack(fill="both", expand=True)
+        self.text.insert("1.0", app.core.note(pid))
+        self.text.bind("<KeyRelease>", self._count)
+        self.count = ttk.Label(body, text="", style="Small.TLabel")
+        self.count.pack(anchor="e")
+        buttons = ttk.Frame(body)
+        buttons.pack(anchor="e", pady=(px(8), 0))
+        ttk.Button(buttons, text="Save", command=self.save).pack(side="left", padx=(0, px(6)))
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="left")
+        self._count()
+        self.text.focus_set()
+
+    def _count(self, event: Any = None) -> None:
+        n = len(self.text.get("1.0", "end").strip())
+        self.count.configure(text=f"{n} / {NOTE_MAX}", style="Error.TLabel" if n > NOTE_MAX else "Small.TLabel")
+
+    def save(self) -> None:
+        text = self.text.get("1.0", "end").strip()
+        try:
+            self.app.core.set_note(self.pid, text, self.app.person)
+        except StoreError as exc:
+            self.app.show_error(exc)
+            return
+        self.app.set_activity("Note saved: it is in the prompt from the next reply on" if text else "Note removed")
+        self.destroy()
+
+
 class SettingsDialog(tk.Toplevel):
     """This PC's settings with plain labels, on two tabs; an empty field means automatic."""
 
-    CHOICES = {"examples_refresh": ["", "auto", "turn", "start"], "allow_remote_ollama": ["", "false", "true"]}
-    TABS = (("Replies", ("chat_model", "examples", "examples_refresh", "temperature", "max_reply_tokens", "live_turns")),
-            ("This PC and Ollama", ("cpu_threads", "keep_alive", "embedding_model", "tier", "ollama_url",
+    CHOICES = {"examples_refresh": ["", "auto", "turn", "start"], "allow_remote_ollama": ["", "false", "true"],
+               "preload": ["", "true", "false"], "time_in_prompt": ["", "true", "false"]}
+    TABS = (("Replies", ("chat_model", "examples", "examples_refresh", "temperature", "max_reply_tokens", "live_turns",
+                         "time_in_prompt")),
+            ("This PC and Ollama", ("cpu_threads", "keep_alive", "preload", "embedding_model", "tier", "ollama_url",
                                     "allow_remote_ollama", "timeout_s")))
 
     def __init__(self, app: App):

@@ -156,7 +156,7 @@ class WebUI:
                     return emit({"error": f"Type a message (at most {MAX_TEXT} characters)."})
                 conv.add_typed(text.split("\n"))
             try:
-                bubbles, result = conv.reply(on_bubble=lambda b: emit({"bubble": b}))
+                bubbles, result = conv.reply(on_bubble=lambda b: emit({"bubble": b}), regen=regen)
             except OllamaError as exc:
                 return emit({"error": str(exc)})
             emit({"done": True, "role": conv.mode, "count": len(bubbles), "timing": result.timing()})

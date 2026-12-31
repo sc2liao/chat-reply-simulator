@@ -294,6 +294,31 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.stub.warmup_bodies(), [])
         self.assertEqual(len(self.stub.chat_bodies()), 1)
 
+    def test_note_dialog_and_another_reply(self):
+        app = self.make_app()
+        self.ready(app)
+        dialog = app.open_note()
+        dialog.withdraw()
+        dialog.text.insert("1.0", "大學同學，講話很直接")                    # invented
+        dialog._count()
+        self.assertEqual(dialog.count.cget("text"), "10 / 500")
+        dialog.save()
+        self.assertFalse(dialog.winfo_exists())
+        self.assertEqual(self.vault.load_meta(app.person.pid)["note"], "大學同學，講話很直接")
+        self.send(app, "在嗎")
+        self.assertIn("關於這段對話的背景：大學同學，講話很直接", self.stub.chat_bodies()[-1]["messages"][0]["content"])
+        app.regen()
+        self.pump(lambda: not app.busy)
+        temps = [b["options"]["temperature"] for b in self.stub.chat_bodies()[-2:]]
+        self.assertAlmostEqual(temps[1], temps[0] + 0.2)                   # "Another reply": a little more variety
+        long = app.open_note()
+        long.withdraw()
+        long.text.insert("end", "長" * 600)
+        long.save()
+        self.assertTrue(long.winfo_exists())                               # stays open to shorten it
+        self.assertIn("too long", self.errors[-1])
+        long.destroy()
+
     def test_closing_during_an_index_build_asks_first(self):
         app = self.make_app()
         self.ready(app)

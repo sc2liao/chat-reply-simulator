@@ -108,6 +108,7 @@ python run_chatsim.py persons                                 # list saved peopl
 python run_chatsim.py members PERSON                          # member numbers and names (group chats: for --as); shows names, for the owner
 python run_chatsim.py stats PERSON [--json]                   # numbers about one chat
 python run_chatsim.py remove PERSON --yes                     # delete a saved person
+python run_chatsim.py note PERSON ["TEXT" | --clear]          # show or set the owner's note about a chat (goes into the prompts, D40)
 python run_chatsim.py where                                   # print the vault folder
 python run_chatsim.py export-finetune PERSON [--role them|me] [--split train|test|all] [--context-turns 4] [--test-fraction 0.1] [--out FILE]
 python run_chatsim.py eval-style PERSON --candidates FILE [--role them|me] [--json]   # style of candidate vs real held-out replies
@@ -126,7 +127,7 @@ python run_chatsim.py uninstall [--check] [--yes] [--ollama] [--data]   # remove
 git config core.hooksPath .githooks                           # once per clone: privacy check before each commit (setup does it)
 ```
 
-`chat`, `gui`, `ui`, `blind-test` and the files of `eval-generate` contain chat text on purpose: they are for the owner. Agents run them on invented data only (rule 1).
+`chat`, `gui`, `ui`, `blind-test`, `note` and the files of `eval-generate` contain chat text (or the owner's note about a real person) on purpose: they are for the owner. Agents run them on invented data only (rule 1).
 Group chats (D37): `--as NAME` or `--as NUMBER` chooses the member to simulate in `chat`, `export-finetune`, `eval-style`, `eval-generate` and `blind-test`
 (needed for role `them`); `index` indexes every member unless `--as` names one. `sniff` and `members` print participant names (like `--me` needs), never message text.
 In `chat`, `/model [TAG]`, `/models` and `/examples [N]` change the model or the number of examples from the next reply on (D34).
@@ -140,7 +141,7 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 1. **Privacy.** Chat content is private data about the owner and the other person. Never commit, paste, print or send: exports, vault files, packs, adapters, datasets (`*.jsonl`), indexes, keys,
    or real names, quotes and numbers from any chat. Statistics about a real chat (message counts, who writes how much, reply delays, emoji habits) stay out of git and docs too: they describe real people.
    Tests, docs and fixtures use invented data only (`tests/samples.py`). Commands that manage data print counts and ids, never message text; keep it that way.
-   `chat`, `gui`, `ui`, `blind-test` and the output files of `eval-generate` hold chat text by design, for the owner: agents run them on invented data only.
+   `chat`, `gui`, `ui`, `blind-test`, `note` and the output files of `eval-generate` hold chat text (or the owner's note about the person) by design, for the owner: agents run them on invented data only.
 2. **Nothing leaves the PC without the owner's explicit OK.** The only network use is the local Ollama server and model downloads the owner asked for. No cloud APIs, no telemetry, no GPU rental, no company-managed cloud folders (OneDrive/SharePoint at work) for the vault or packs.
 3. **Never send messages for the owner.** The program shows suggestions and simulated replies; the owner sends.
 4. **Dependencies.** The core stays standard library only; optional features may use packages from `requirements.txt` (pinned, installed into `.venv` by `chatsim setup`). Before adding a package, record it in the register below and prefer MIT, BSD or Apache-2.0.
@@ -163,10 +164,12 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 * **Import pipeline** (`importing.prepare_import` + `importing.save_import`, used by `cli.cmd_import` and the window): decode -> `importers.detect().parse()` -> stop if `uncertain_names` -> drop `empty` -> `clean.redact_messages` -> `clean.assign_seq` (after redaction!) -> `Vault.add_import` (merge by key, atomic writes; refuses a different redaction profile or parser version; a parser of another importer gets the D36 message).
   `ParseResult.partner` (the name in a LINE phone header) gives `Sniff.suggested_me`, which `sniff` prints and the window preselects.
 * **Python API**: `importers.detect/IMPORTERS/parser_id`, `importing.sniff_file/prepare_import(group=...)/save_import`, `clean.redact_messages/assign_seq/merge_bursts/sessionize/iter_exchanges/redaction_profile`,
-  `store.Vault(root).list_persons/load_meta/load_messages/add_import(kind=...)/remove_person`, `stats.compute_stats(messages, me, other_or_members)`.
+  `store.Vault(root).list_persons/load_meta/load_messages/add_import(kind=...)/set_note/remove_person`, `stats.compute_stats(messages, me, other_or_members)`.
+  `prompts.system_prompt(role, language, speaker)` + `prompts.context_lines(language, now, note)` (D40) make every system prompt: `simulate.build_messages` and `dataset.iter_chats(..., person, time_in_prompt)` must stay the same shape.
 * **Person** (`dataset.load_person(vault, pid, member=None)` -> `Person`): `me`, `other` (the other person, or the chosen group member; raises
   `MemberError` in a group without one), `is_group`, `members` (everyone but the owner; member N = `members[N-1]`), `choose(name_or_number)`,
-  `exchanges(role)`, `key_of(sender)` -> speaker key `me`/`them`/`m<N>`, `role_key(role)`, `speaker_labels(base)` (adds the members' names), `language()`.
+  `exchanges(role)`, `sessions()` (worked out once, shared by copies), `key_of(sender)` -> speaker key `me`/`them`/`m<N>`, `role_key(role)`,
+  `speaker_labels(base)` (adds the members' names), `language()`, `note` (the owner's note, D40).
 * **Person metadata** (`person.json`): see DESIGN section 3; a group chat has `"kind": "group"` (DESIGN section 18).
 * **Parameters**: burst gap 2 min, session gap 6 h, 4 context turns, a reply must contain real text and answer the other side.
 * **Config**: `config/tiers.json` (shared, in git; each tier: `chat_model`, limits, `examples`, `download_gb`; plus `embedding_model` and `embedding_download_gb`). Per-PC settings live in `<vault>/settings.json` (`settings.SPEC` lists the keys), never in git or packs.
@@ -181,7 +184,7 @@ Default vault: `%LOCALAPPDATA%\chatsim` on Windows, `~/.local/share/chatsim` on 
 * **Index** (`index.sqlite`): tables `meta` (format, model, dim, query_turns, labels; `speakers` in a group) and `items` (id, role, reply_ts, vector); no text, no names.
   `role` is the speaker key of the one who replies: `me`/`them`, or `me`/`m<N>` in a group (D37). Rebuildable at any time.
   `build` saves each batch as soon as it is embedded, the newest replies of the simulated side first, so a stopped build goes on next time (D39).
-* **Dataset and evaluation files**: `datasets/<role>-<split>.jsonl` (+ `.meta.json`), `evals/candidates-<role>-<time>.jsonl`; for group member N the role part is `them-memberN`.
+* **Dataset and evaluation files**: `datasets/<role>-<split>.jsonl` (+ `.meta.json`, whose `"prompt"` says whether the date-and-time and note lines are in the records, D40), `evals/candidates-<role>-<time>.jsonl`; for group member N the role part is `them-memberN`.
 * **Pack** (`pack.py`, format 1, D29): `CHATSIM-PACK\n` + 4-byte big-endian header length + JSON header + AES-256-GCM(zip) with the prefix as associated data.
   The zip holds `manifest.json` (person, counts, parser, redaction profile, index model, SHA-256 per file), `person.json`, `messages.jsonl`, optional `index.sqlite`. A format change bumps `FORMAT`; old packs must stay readable or be refused with a clear message.
 
@@ -251,6 +254,7 @@ Check the exact version's license when adding anything:
 | D37 | Group chats (P8-4): a saved chat with `"kind": "group"`; `import --group` (id from `--person` or the header). One member is simulated at a time (`--as`, the member box, the web page's list; default the member who wrote most). Members are numbered in the saved order; numbers, never names, go into files, stats, logs and the index (`m<N>` in its role column); names appear only in prompts, the chat and `members`. In prompts, datasets and the live conversation every line of the others starts with the writer's name; a group has its own system prompts. New members of a later export are added at the end. Chats between two people are unchanged, and so are their indexes. | The owner asked for group chats (2027-01-01) without choosing between one member and the whole group; one member was the roadmap's default and fits the existing roles. The model needs to know who said what in a group, and the names in the text ("小華你呢") only make sense with names as labels. Numbers keep names out of what agents may read (D11) and out of the index file. Leaving the two-person format alone avoids rebuilding the owner's indexes. |
 | D38 | Warm-up (setting `preload`, default true): when a conversation opens (window, web page, terminal `chat`) and after a model switch, chatsim loads the models in the background while the owner types: the embedding model when the examples are found by meaning, then the chat model with a request that holds only the system prompt and writes one token, with the reply's options. A reply asked for meanwhile waits for the warm-up. A model already in memory is left alone; nothing is loaded when `keep_alive` is `0` or `preload` is false. | Without a GPU, loading the model is most of the first reply: 23.3 s without and 6.5 s with the warm-up when the owner typed for 20 s (invented data, qwen3:8b on this PC's CPU, DESIGN section 6). The reply's options avoid a second load (another `num_thread` reloads the model), and the system prompt starts every prompt of the role, so Ollama keeps what it read. Waiting keeps two requests from sharing the CPU. The setting lets the owner keep the memory free until the first message (D30). |
 | D39 | `index` saves each batch as soon as it is embedded: the newest replies of the simulated side first, the owner's (`me`) last. A stopped build (the window asks before closing; Ctrl+C; Ollama gone) keeps its work, and the next `index` goes on from there. | Embedding runs at about 5-9 texts per second on this PC's CPU (batch size and thread count made no difference), so a long chat takes about an hour; before, everything was written at the end and a stop lost it all. The newest replies are the most useful examples, and "simulate them" is the core mode (D1). |
+| D40 | Context lines after the system prompt, the same at chat time and in the datasets: the date and time (setting `time_in_prompt`, default true; fixed with the examples when they are kept per conversation; evaluation uses the held-out reply's time, datasets each reply's time) and the owner's note about the chat (`chatsim note`, Person > Note about this person…; `person.json` `"note"`, at most 500 characters; travels in packs; a pack merge takes it only when this PC has none). "Another reply" uses the temperature + 0.2 (at most 1.5). | The three small ideas of DESIGN section 6, built when the owner asked for everything that remains. Replies should fit the time of day and the relationship; the owner knows things the chat does not show. The time is fixed with the examples so that Ollama's prompt cache keeps working without a GPU (D24), and it goes after the system prompt so that the warm-up's prefix stays valid (D38). Datasets carry the same lines because a fine-tuned model must see the prompt it was trained with (D22). A slightly higher temperature makes a second answer differ more from the first. |
 
 ## 10. Open questions for the owner
 
@@ -283,6 +287,21 @@ Check the exact version's license when adding anything:
 4. If you must stop in the middle, write down exactly where you are in the handoff log (files touched, what works, what does not).
 
 ## 12. Handoff log (newest first)
+
+* **2027-01-01, Claude (sixth session, part 3): date and time, the owner's note, Another reply (D40).**
+  The three small ideas of DESIGN section 6, built as part of "everything that remains":
+  * The date and time follow the system prompt (setting `time_in_prompt`, default true). Without a GPU they are fixed with the examples for the
+    whole conversation, so Ollama's prompt cache keeps working; evaluation (`eval-generate`, `blind-test`) uses the held-out reply's time.
+  * The owner's note about a chat: `chatsim note PERSON "TEXT"`, in the window Person > Note about this person…; at most 500 characters,
+    stored in `person.json`; packs carry it, and a merge keeps this PC's note.
+  * "Another reply" and `/regen` use the temperature + 0.2 (at most 1.5).
+  * Datasets get the same lines in every record (`prompts.context_lines`); `.meta.json` says which (`"prompt"`). Before training (P5),
+    export again after changing `time_in_prompt` or the note.
+  * Tests: `tests/test_prompt_extras.py` (12) and window, web page and pack tests; 330 tests green with the system Python (10 pack tests skipped:
+    no `cryptography` there; the new pack test runs in `.venv`).
+  * By hand, invented chat in a scratch vault, real Ollama, qwen3:8b on the CPU, with a note and the time line: the first reply's prompt
+    (314 tokens) took 7.2 s after the background load; the next messages 1.1 s and 1.4 s, so the prompt cache still works; "Another reply"
+    gave a different answer.
 
 * **2027-01-01, Claude (sixth session, part 2): speed (D38, D39).**
   The owner asked to do what remains, performance included, and to record it. Measured first (invented data in a scratch vault, the real

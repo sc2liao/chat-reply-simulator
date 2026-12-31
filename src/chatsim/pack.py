@@ -203,6 +203,8 @@ def unpack(vault: Vault, path: Path, passphrase: str, person: Optional[str] = No
             import_info={"format": "pack", "sha256": sha, "parser": meta.get("parser"), "parsed": len(messages)},
             kind=meta.get("kind", KIND_PERSON),
         )
+        if meta.get("note") and not res["meta"].get("note"):          # the pack's note, if this PC has none (D40)
+            vault.set_note(pid, str(meta["note"]))
         new, added, total = False, res["added"], res["total"]
     else:
         pdir = vault.ensure_person_dir(pid)

@@ -8,10 +8,13 @@ owner's own reply. Speaker labels inside example transcripts: SPEAKER_LABELS.
 
 Group chats (P8-4, D37) have their own system prompts: `speaker` names the one who writes (a member's name
 for role "them", the owner's label for role "me"), and the lines of the others carry their names.
+
+After the system prompt come context_lines (D40): the date and time of the reply and the owner's note about the chat.
 """
 from __future__ import annotations
 
-from typing import Dict, Optional, Sequence
+from datetime import datetime
+from typing import Dict, List, Optional, Sequence
 
 from .metrics import script_counts
 
@@ -96,6 +99,14 @@ SOMEONE = {LANG_ZH_HANT: "其他人", LANG_OTHER: "Someone"}
 # change of this scheme rebuilds group indexes and leaves the indexes of chats between two people alone.
 GROUP_SPEAKERS = "names-v1"
 
+# context_lines (D40): the date and time of the reply, and the owner's note about the chat.
+_WEEKDAYS = {
+    LANG_ZH_HANT: ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"),
+    LANG_OTHER: ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+}
+_NOW = {LANG_ZH_HANT: "現在是 {date}（{weekday}）{time}。", LANG_OTHER: "It is now {weekday}, {date}, {time}."}
+_NOTE = {LANG_ZH_HANT: "關於這段對話的背景：{note}", LANG_OTHER: "Background to this chat: {note}"}
+
 _EXAMPLES_INTRO = {
     LANG_ZH_HANT: "以下是過去真實對話的例子（「{them}」的回覆是要模仿的對象）：",
     LANG_OTHER: 'Examples from past real conversations (imitate the replies of "{them}"):',
@@ -149,6 +160,23 @@ def someone(language: str) -> str:
 def colon(language: str) -> str:
     """The separator between a speaker label and the text: full-width in Chinese."""
     return "：" if language == LANG_ZH_HANT else ": "
+
+
+def context_lines(language: str, now: Optional[str] = None, note: str = "") -> str:
+    """The lines put after the system prompt and before the examples (D40): the date and time (`now` as
+    "YYYY-MM-DDTHH:MM", like a message's ts) and the owner's note about the chat; '' when there is neither.
+    The datasets put the same lines into their records (each with its reply's time), so a fine-tuned model
+    sees at chat time what it was trained with (D22)."""
+    lines: List[str] = []
+    if now:
+        when = datetime.strptime(now[:16], "%Y-%m-%dT%H:%M")
+        weekday = _WEEKDAYS.get(language, _WEEKDAYS[LANG_OTHER])[when.weekday()]
+        lines.append(_NOW.get(language, _NOW[LANG_OTHER]).format(
+            date=when.strftime("%Y-%m-%d"), weekday=weekday, time=when.strftime("%H:%M")))
+    note = (note or "").strip()
+    if note:
+        lines.append(_NOTE.get(language, _NOTE[LANG_OTHER]).format(note=note))
+    return "\n".join(lines)
 
 
 def examples_intro(role: str, language: str, speaker: Optional[str] = None) -> str:

@@ -110,7 +110,8 @@ Default `%LOCALAPPDATA%\chatsim` (Windows) or `~/.local/share/chatsim` (Linux); 
 ```
 
 A group chat (D37) adds `"kind": "group"`; `display_name` is then the group's name or id, and `participants` grows when a later export
-brings new members (added at the end). The saved file never holds the raw export, only redacted messages (D6).
+brings new members (added at the end). `"note"` holds the owner's note about the chat when there is one (`chatsim note`, D40).
+The saved file never holds the raw export, only redacted messages (D6).
 
 ## 5. Turns, sessions and exchanges (in memory, `clean.py`, `dataset.Person.exchanges`)
 
@@ -144,7 +145,7 @@ chatsim export-finetune PERSON [--role them|me] [--split train|test|all] [--as M
 
 ```json
 {"messages": [
-  {"role": "system", "content": "你在 LINE 上扮演「對方」，和「我」聊天。照對方平常的樣子回覆：……用繁體中文（台灣用語）。"},
+  {"role": "system", "content": "你在 LINE 上扮演「對方」，和「我」聊天。照對方平常的樣子回覆：……用繁體中文（台灣用語）。\n現在是 2026-03-03（星期二）20:19。"},
   {"role": "user", "content": "明天要上班嗎？"},
   {"role": "assistant", "content": "哈哈哈"},
   {"role": "user", "content": "等一下打給你可以嗎？"},
@@ -154,11 +155,13 @@ chatsim export-finetune PERSON [--role them|me] [--split train|test|all] [--as M
   In a group, each line of a `user` message starts with the writer's name (`小華：好啊`), and the system prompt names the member.
 * The system prompt comes from `prompts.system_prompt(role, language, speaker)`; chat time uses the same text (D22), so a model trained on
   these records sees the same instructions later. The language (`zh-Hant` or `other`) is detected from the chat.
+  The context lines follow it as at chat time (D40): the reply's own date and time (setting `time_in_prompt`) and the owner's note, if any.
 * `.meta.json` describes the file (no chat text, no names):
 
 ```json
 {"format": "chat-messages-v1", "person": "小華", "role": "them", "split": "train", "context_turns": 4, "test_fraction": 0.1,
  "test_period_from": "2026-03-13T20:16", "counts": {"train": 41, "test": 4, "written": 41}, "language": "zh-Hant",
+ "prompt": {"time": true, "note": false},
  "parser": "line_pc-v3", "redaction_profile": "standard-v2", "sha256": "<of the .jsonl>", "created": "...", "chatsim": "0.1.0"}
 ```
 
@@ -197,7 +200,7 @@ items(id, role, reply_ts, vector)
 3. The messages sent to Ollama's `/api/chat` (`think: false`, streamed, only to this PC's Ollama, D26). From the invented chat, with 2 examples:
 
 ```json
-[{"role": "system", "content": "你在 LINE 上扮演「對方」，和「我」聊天。照對方平常的樣子回覆：……\n\n以下是過去真實對話的例子（「對方」的回覆是要模仿的對象）：\n\n例 1\n對方：好啊～\n我：晚餐要吃什麼？\n對方：早點睡\n\n例 2\n我：晚餐要吃什麼？\n對方：我也是\n對方：有看到"},
+[{"role": "system", "content": "你在 LINE 上扮演「對方」，和「我」聊天。照對方平常的樣子回覆：……\n現在是 2027-01-01（星期五）21:30。\n\n以下是過去真實對話的例子（「對方」的回覆是要模仿的對象）：\n\n例 1\n對方：好啊～\n我：晚餐要吃什麼？\n對方：早點睡\n\n例 2\n我：晚餐要吃什麼？\n對方：我也是\n對方：有看到"},
  {"role": "user", "content": "晚餐要吃什麼？"}]
 ```
 
@@ -248,7 +251,7 @@ with the same checks as an import. Settings are never packed (they describe one 
 `<vault>/settings.json`, written only by `chatsim settings KEY VALUE`, the window's Settings, or `setup --model`:
 
 ```json
-{"chat_model": "qwen3:8b", "examples": 6, "cpu_threads": 4, "keep_alive": "10m", "preload": true}
+{"chat_model": "qwen3:8b", "examples": 6, "cpu_threads": 4, "keep_alive": "10m", "preload": true, "time_in_prompt": true}
 ```
 
 Keys and their meaning: `chatsim settings` (lists all with defaults) and `settings.SPEC`.

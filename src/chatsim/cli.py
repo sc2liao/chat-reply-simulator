@@ -198,6 +198,20 @@ def cmd_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_note(args: argparse.Namespace) -> int:
+    """Shows the owner's note on purpose (it is the owner's own text about a real person: agents use invented data)."""
+    vault = Vault(args.vault)
+    if args.clear or args.text is not None:
+        meta = vault.set_note(args.person, "" if args.clear else args.text)
+        note = meta.get("note", "")
+        print(f"note saved for {args.person} ({len(note)} characters); it is added to every prompt from the next conversation on"
+              if note else f"note removed for {args.person}")
+        return 0
+    note = str(vault.load_meta(args.person).get("note") or "")
+    print(note if note else f"no note for {args.person}. Add one with: chatsim note {args.person} \"TEXT\"")
+    return 0
+
+
 def cmd_where(args: argparse.Namespace) -> int:
     print(Vault(args.vault).root)
     return 0
@@ -223,7 +237,8 @@ def cmd_export_finetune(args: argparse.Namespace) -> int:
     train, test, cutoff = person_split(person, args.role, args.context_turns, args.test_fraction)
     chosen = {"train": train, "test": test, "all": train + test}[args.split]
     language = person.language()
-    chats = list(iter_chats(chosen, person.name_of(args.role), args.role, language, person))
+    with_time = bool(load_settings(vault.root).get("time_in_prompt", True))      # as the runtime's prompt (D40)
+    chats = list(iter_chats(chosen, person.name_of(args.role), args.role, language, person, time_in_prompt=with_time))
     data = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in chats)
     name = f"{_role_tag(person, args.role)}-{args.split}"
     if args.out:
@@ -243,6 +258,7 @@ def cmd_export_finetune(args: argparse.Namespace) -> int:
         "test_period_from": cutoff,
         "counts": {"train": len(train), "test": len(test), "written": len(chats)},
         "language": language,
+        "prompt": {"time": with_time, "note": bool(person.note)},     # what follows the system prompt (D40)
         "parser": person.meta.get("parser"),
         "redaction_profile": person.meta.get("redaction_profile"),
         "sha256": hashlib.sha256(data.encode("utf-8")).hexdigest(),
@@ -576,7 +592,7 @@ def cmd_eval_generate(args: argparse.Namespace) -> int:
         print(f"  {n} (only replies before the test period)")
     rows, seconds = [], 0.0
     for i, ex in enumerate(chosen, 1):
-        bubbles, result = sim.reply(_context_transcript(person, ex), args.role)
+        bubbles, result = sim.reply(_context_transcript(person, ex), args.role, now=ex.reply.start)
         seconds += result.total_seconds
         rows.append({"reply_ts": ex.reply.start, "reply": "\n".join(bubbles)})
         print(f"  generated {i}/{len(chosen)} ({result.total_seconds:.1f} s)", flush=True)
@@ -611,7 +627,7 @@ def cmd_blind_test(args: argparse.Namespace) -> int:
     correct = answered = 0
     for n, ex in enumerate(rounds, 1):
         try:
-            generated, _ = sim.reply(_context_transcript(person, ex), args.role)
+            generated, _ = sim.reply(_context_transcript(person, ex), args.role, now=ex.reply.start)
         except OllamaError as exc:
             print(f"error: {exc}")
             break
@@ -702,6 +718,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("person")
     p.add_argument("--yes", action="store_true", help="confirm the deletion")
     p.set_defaults(func=cmd_remove)
+
+    p = sub.add_parser("note", parents=[common],
+                       help="show or set your note about a saved chat (who they are, how you know them); added to the prompts")
+    p.add_argument("person")
+    p.add_argument("text", nargs="?", help="the new note (in quotes); without it the note is shown")
+    p.add_argument("--clear", action="store_true", help="remove the note")
+    p.set_defaults(func=cmd_note)
 
     p = sub.add_parser("where", parents=[common], help="print the vault folder")
     p.set_defaults(func=cmd_where)

@@ -90,6 +90,18 @@ class PackTests(unittest.TestCase):
         again = pack.unpack(self.b, self.out, PASS)
         self.assertEqual((again["added"], again["total"]), (0, full))
 
+    def test_the_note_travels_and_a_merge_keeps_this_pcs_note(self):
+        self.a.set_note(OTHER, "大學同學")                                   # invented
+        pack.make_pack(self.a, OTHER, self.out, PASS)
+        pack.unpack(self.b, self.out, PASS)
+        self.assertEqual(self.b.load_meta(OTHER)["note"], "大學同學")          # a new person: copied
+        self.b.set_note(OTHER, "")
+        pack.unpack(self.b, self.out, PASS)
+        self.assertEqual(self.b.load_meta(OTHER)["note"], "大學同學")          # merged, this PC had none: taken
+        self.b.set_note(OTHER, "高中同學")
+        pack.unpack(self.b, self.out, PASS)
+        self.assertEqual(self.b.load_meta(OTHER)["note"], "高中同學")          # this PC's own note stays
+
     def test_the_file_holds_no_readable_chat_or_names(self):
         pack.make_pack(self.a, OTHER, self.out, PASS)
         raw = self.out.read_bytes()

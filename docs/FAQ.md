@@ -52,6 +52,15 @@ Yes. Close the window (it asks first) or press Ctrl+C in the terminal: every fin
 Without an NVIDIA GPU expect about 5-9 past conversations per second: 20,000 of them take about an hour. The window waits with chatting
 until the build is done or stopped; `chatsim chat PERSON` in a second terminal works meanwhile, with the part that is already indexed.
 
+**Can I tell chatsim who the person is?**
+Yes: Person > Note about this person… (or `chatsim note PERSON "TEXT"`). Write a few words: who they are to you, their age, how they
+usually talk (at most 500 characters). The note goes into every prompt, from the next reply on. It is saved with the person on this PC
+and travels inside packs. The prompt also says the date and time, so "good night" comes at night (Settings: "Tell the model the date and time").
+
+**"Another reply" gives almost the same answer.**
+Each "Another reply" uses a slightly higher temperature (0.2 more than the setting, at most 1.5), so it varies more than the first answer.
+For more variety in every reply, raise "Variety (temperature)" in Settings (0.8 by default; the higher it is, the more surprising and sometimes odd the replies).
+
 **What do "Simulate them" and "Suggest my reply" mean?**
 "Simulate them": you type as yourself, chatsim answers as the person. "Suggest my reply": you type or paste what they wrote, chatsim suggests
 an answer in your own style.
@@ -110,7 +119,8 @@ Bump the importer's `version` or `clean.REDACTION_VERSION` (rule 8). The stored 
 store refuses to mix versions; the owner must remove the person and import again. Say so in the handoff log and the README.
 
 **I changed a system prompt. What else?**
-Datasets and the runtime share `prompts.py` (D22). A model fine-tuned on the old prompt expects the old prompt: once P5 exists, record a
+Datasets and the runtime share `prompts.py` (D22), including the context lines after the system prompt (`prompts.context_lines`: the date
+and time, the owner's note; D40). Change both sides together: `simulate.build_messages` and `dataset.iter_chats` must stay the same shape. A model fine-tuned on the old prompt expects the old prompt: once P5 exists, record a
 prompt version in the adapter manifest and keep old prompts available for old adapters.
 
 **Why does a reply sometimes wait before it is sent to Ollama?**

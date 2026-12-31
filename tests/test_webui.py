@@ -116,6 +116,8 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual(first[-1], {"role": "user", "content": "在嗎\n今天好累"})     # two typed bubbles, one turn
         self.items(self.post("/api/regen", {"session": s["session"]})[1])
         self.assertEqual(self.stub.chat_bodies()[-1]["messages"][1:], first[1:])     # regen asks the same again
+        temps = [b["options"]["temperature"] for b in self.stub.chat_bodies()[-2:]]
+        self.assertAlmostEqual(temps[1], temps[0] + 0.2)                             # with a little more variety
         self.assertEqual(self.post("/api/clear", {"session": s["session"]})[0], 200)
         self.items(self.post("/api/send", {"session": s["session"], "text": "早"})[1])
         self.assertEqual(self.stub.chat_bodies()[-1]["messages"][1:], [{"role": "user", "content": "早"}])
