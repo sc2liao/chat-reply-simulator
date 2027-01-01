@@ -353,7 +353,7 @@ the two sides write very differently, so a *per-person* style is learnable, but 
 
 ## 14. Setting up a PC (`chatsim setup`, `setup_pc.py`)
 
-`setup.bat` (Windows) or `./setup.sh` (Linux) runs `python run_chatsim.py setup` (decision D28). It checks this PC and asks before every change;
+`chatsim.bat setup` (Windows) or `python3 run_chatsim.py setup` (Linux) runs it (decision D28; one launcher, D44). It checks this PC and asks before every change;
 `--check` only reports, `--yes` answers yes to every question, `--model TAG` fixes this PC's chat model, `--no-models` skips the model downloads,
 `--skip-tests` skips the test run. Steps, in order:
 
@@ -361,7 +361,7 @@ the two sides write very differently, so a *per-person* style is learnable, but 
 2. **Device**: RAM, NVIDIA GPU and VRAM (`hw.py`), the tier and its models, and whether the disk has room for the models (`download_gb` in `config/tiers.json`, plus 2 GB).
    Without an NVIDIA GPU it says that replies run on the CPU and that training is not practical on this PC.
 3. **Python packages**: creates `.venv` in the code folder (git-ignored; the system Python is not changed) and installs the pinned `requirements.txt`
-   (today `cryptography`, for packs). `run_chatsim.py` and `chatsim.bat` then use `.venv` by themselves (`CHATSIM_NO_VENV=1` turns that off).
+   (today `cryptography`, for packs). `run_chatsim.py` then runs every command in `.venv` by itself, except `uninstall`; with no `.venv`, or one without its Python, it stays with this PC's Python (`CHATSIM_NO_VENV=1` turns the switch off).
 4. **Ollama**: if it answers, fine. If it is not installed: on Windows with winget it offers `winget install --id Ollama.Ollama --exact`
    (the official package, installed for this user only, no administrator rights); on Linux it prints Ollama's install command, which needs
    administrator rights that chatsim never uses. If Ollama is installed but not running, it offers to start it, then waits up to 30 s.
@@ -413,7 +413,7 @@ rebuild; the progress shows in the left column) and Remove. Model downloads and 
 
 ## 16. Desktop window and changing models (`chatsim gui`, `gui.py`, `app.py`, `catalog.py`)
 
-`chatsim-gui.bat` starts `pythonw run_chatsim.py gui`: the window opens and no console stays open (decision D32). `run_chatsim.py` switches to
+A double-click on `chatsim.bat` (no arguments) starts `pythonw run_chatsim.py gui`: the window opens and no console stays open (decisions D32, D44). `run_chatsim.py` switches to
 `.venv\Scripts\pythonw.exe` when it was started with `pythonw`. If the window cannot start, the error shows in a message box, because a program
 started by a double-click has no console. `chatsim gui` works on Linux too (Tkinter; Debian/Ubuntu need `python3-tk`).
 
@@ -424,7 +424,7 @@ started by a double-click has no console. `chatsim gui` works on Linux too (Tkin
 * **Import** (Import chat…): choose the file, the window reads it (format, names, message counts), the owner picks which name is them, the person id is
   proposed from the other name. The same checks as `chatsim import` (names cut at a space, another chat with the same name: D16, D20), because both
   use `importing.py`. Building the index afterwards is offered and on by default; without the embedding model the window offers the download first.
-  An export dropped onto `chatsim-gui.bat` (or a shortcut to it) reaches `chatsim gui FILE`, and the window opens the import with that file when it
+  An export dropped onto `chatsim.bat` (or a shortcut to it) reaches `chatsim gui FILE` (the batch file takes a first argument with a `\` that names an existing file for a dropped file), and the window opens the import with that file when it
   is ready. Dropping a file onto the open window would need the Tk extension tkdnd, which Python does not ship, so it is not offered.
 * **Threads**: model calls, import, indexing and downloads run in background threads. Results go back through a queue that the main thread reads every
   40 ms; only the main thread touches widgets. Tk objects must also be *freed* by the main thread, or Python stops with "Tcl_AsyncDelete", so the window
@@ -454,8 +454,8 @@ Models loaded by other programs are left alone.
 
 ## 17. Removing chatsim (`chatsim uninstall`, `uninstall_pc.py`)
 
-`uninstall.bat` (Windows) or `./uninstall.sh` runs `chatsim uninstall` with the system Python (`CHATSIM_NO_VENV=1`): a program running from `.venv` cannot
-delete `.venv` on Windows (decision D33). It asks before every removal; `--check` only lists, `--yes` answers yes. Steps, in order:
+`chatsim.bat uninstall` (Windows) or `python3 run_chatsim.py uninstall` runs with the system Python: `run_chatsim.py` never switches to `.venv` for `uninstall`,
+because a program running from `.venv` cannot delete `.venv` on Windows (decisions D33, D44). It asks before every removal; `--check` only lists, `--yes` answers yes. Steps, in order:
 
 1. **Models** that chatsim uses: every tier's chat model, the embedding model and its alternative, and the models chosen in this PC's settings. They are
    removed through Ollama (`DELETE /api/delete`), so Ollama must be running; the question shows each size. Other models are listed and kept.
@@ -466,8 +466,8 @@ delete `.venv` on Windows (decision D33). It asks before every removal; `--check
    deleted; the vault folder and anything else in it stay. A pack made before keeps a copy.
 
 The code folder stays: delete it by hand. Each step ends as `ok`, `done`, `plan` (`--check`), `keep` (the owner said no, or not asked for) or `TODO`;
-the exit code is 1 while a TODO is left. After a double-click, `uninstall.bat` and `setup.bat` keep their window open at the end, so the summary
-can be read; when they are started from a console or with options, they do not wait.
+the exit code is 1 while a TODO is left. Setup and uninstall are started from a terminal (`chatsim.bat setup`, `chatsim.bat uninstall`), so their
+summary stays on the screen; a double-click on `chatsim.bat` opens the window instead (D44).
 
 ## 18. Group chats (P8-4, decision D37)
 

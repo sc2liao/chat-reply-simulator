@@ -106,7 +106,7 @@ check the licenses bundled in the exact wheel first (rule 4).
 | P5-4 | Evaluation gate and versions: compare with the retrieval baseline, `chatsim adapters PERSON` to list, activate and roll back. Retrain policy from DESIGN section 8. |
 | P5-5 | Resource control (D30, DESIGN section 7): training as a background process at low priority; limits (VRAM, CPU threads, batch size) and profiles `light` / `balanced` / `full`; checkpoints with pause, stop and resume; an optional time window; a warning (or a pause) while a chat uses the same GPU. |
 
-Blocked by Q3: which PC has an NVIDIA GPU, and how much VRAM (`setup.bat --check` prints it). The development PC has none.
+Blocked by Q3: which PC has an NVIDIA GPU, and how much VRAM (`chatsim.bat setup --check` prints it). The development PC has none.
 
 Acceptance: a smoke test with a tiny model and a tiny invented dataset; documented hardware needs; adapters are git-ignored;
 training can be paused and resumed without losing more than one checkpoint interval; the PC stays usable during a `light` run;
@@ -121,8 +121,8 @@ the docs warn that renting a GPU sends the (redacted) chats to another company a
 | P6-1 | `src/chatsim/pack.py`, `chatsim pack PERSON --out FILE.cpack` and `chatsim unpack FILE`. Messages and metadata first, then optional index and adapters. Passphrase prompted with `getpass`, never a command-line argument. Standard authenticated encryption (see DESIGN section 9). **DONE (2026-12-31)**; adapters join the pack in P5. |
 | P6-2 | Per-PC `<vault>/settings.json` and `chatsim settings` (show and change model overrides, Ollama URL). **DONE (2026-12-31).** |
 | P6-3 | `docs/NEW_PC.md`: set up a new PC in ten minutes (Python, clone, Ollama, `doctor`, `unpack`). **DONE (2026-12-31)**, including `unpack`. |
-| P6-4 | `chatsim setup` (`setup.bat`, `setup.sh`): check the device, then install what is missing (`.venv` packages, Ollama, models, git hook), asking first (D28, DESIGN section 14). **DONE (2026-12-31).** |
-| P6-5 | `chatsim uninstall` (`uninstall.bat`, `uninstall.sh`): remove chatsim's models and `.venv`; Ollama only with `--ollama`; saved people and settings only with `--data` after typing DELETE; asking first (D33, DESIGN section 17). **DONE (2027-01-01).** |
+| P6-4 | `chatsim setup` (`chatsim.bat setup`; D44 replaced `setup.bat` and `setup.sh`): check the device, then install what is missing (`.venv` packages, Ollama, models, git hook), asking first (D28, DESIGN section 14). **DONE (2026-12-31).** |
+| P6-5 | `chatsim uninstall` (`chatsim.bat uninstall`; D44 replaced `uninstall.bat` and `uninstall.sh`): remove chatsim's models and `.venv`; Ollama only with `--ollama`; saved people and settings only with `--data` after typing DELETE; asking first (D33, DESIGN section 17). **DONE (2027-01-01).** |
 
 Delivered (2026-12-31): packs with AES-256-GCM and scrypt from `cryptography` (owner's OK, Q10), installed into `.venv` by `chatsim setup` (D29).
 Tests on invented data: round trip, wrong passphrase, a changed byte, merge without duplicates, index copied only for the same embedding model,
@@ -147,7 +147,7 @@ Model downloads and packs stay in the desktop window and the terminal.
 
 | Task | What |
 |---|---|
-| P7-2 | Desktop window (D32, DESIGN section 16): `chatsim gui`, double-click `chatsim-gui.bat`. People, import wizard, example index, chat with streamed bubbles, settings, packs, help. Logic in `app.Core` (no window code). **DONE (2027-01-01).** |
+| P7-2 | Desktop window (D32, DESIGN section 16): `chatsim gui`, double-click `chatsim.bat` (was `chatsim-gui.bat` until D44). People, import wizard, example index, chat with streamed bubbles, settings, packs, help. Logic in `app.Core` (no window code). **DONE (2027-01-01).** |
 | P7-4 | The web page does what the window does except models and packs (D43, DESIGN section 15): import, settings, remove, ask, statistics, note, example index. **DONE (2027-01-01).** |
 | P7-3 | Change the model while the program runs (D34): Model box, Models dialog (size, fits this PC, measured speed, note; use, make default, download, remove, free memory), `/model`, `/models`, `/examples` in `chat`. **DONE (2027-01-01).** |
 

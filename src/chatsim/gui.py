@@ -1,4 +1,4 @@
-"""Desktop window (decision D32): `chatsim gui`, or double-click chatsim-gui.bat on Windows.
+"""Desktop window (decision D32): `chatsim gui`, or double-click chatsim.bat on Windows.
 
 Tkinter is part of Python, so the window needs no extra package and works the same on Windows and Linux.
 Everything in one window: saved people, import, the example index, the chat itself, switching the chat model
@@ -267,7 +267,7 @@ class App:
                  import_file: Optional[Path] = None):
         self.root = root
         self.vault = vault
-        self.import_file = import_file    # an export dropped onto chatsim-gui.bat: the import opens with it when ready
+        self.import_file = import_file    # an export dropped onto chatsim.bat: the import opens with it when ready
         self.dropped_import: Optional["ImportDialog"] = None
         self.q: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.alive = True

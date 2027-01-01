@@ -183,7 +183,7 @@ class UninstallTests(unittest.TestCase):
         self.assertIn("[TODO] python packages: this program runs from .venv", self.text())
         self.out.clear()
         self.assertEqual(self.uninstall(check_only=True, prefix=venv).run(), 0)
-        self.assertIn("would delete .venv (2 MB); uninstall.bat does it", self.text())
+        self.assertIn("would delete .venv (2 MB); chatsim.bat uninstall does it", self.text())
 
     def test_ollama_not_running(self):
         set_value(self.vault.root, "ollama_url", free_port_url())

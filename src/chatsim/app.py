@@ -195,7 +195,7 @@ class Core:
             raise SetupError("Ollama runs on another machine (settings: ollama_url); start it there.")
         exe = find_ollama(system, os_name)
         if not exe:
-            raise SetupError("Ollama is not installed. Run setup.bat once: it can install it.")
+            raise SetupError("Ollama is not installed. Run chatsim.bat setup once (python run_chatsim.py setup elsewhere): it can install it.")
         system.start(ollama_start_command(system, exe, os_name))
         for _ in range(wait_seconds):
             try:

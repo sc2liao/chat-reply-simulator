@@ -880,9 +880,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_chat)
 
     p = sub.add_parser("gui", parents=[common, model],
-                       help="open the chatsim window (also: double-click chatsim-gui.bat); shows chat text")
+                       help="open the chatsim window (also: double-click chatsim.bat); shows chat text")
     p.add_argument("file", nargs="?", help="a chat export to open in the import dialog (a file dropped onto "
-                                           "chatsim-gui.bat comes here)")
+                                           "chatsim.bat comes here)")
     p.set_defaults(func=cmd_gui)
 
     p = sub.add_parser("ui", parents=[common, model], help="open the chat page in your browser (local only)")

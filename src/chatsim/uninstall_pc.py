@@ -1,4 +1,4 @@
-"""`chatsim uninstall` (uninstall.bat / uninstall.sh): remove what `chatsim setup` installed (decision D33).
+"""`chatsim uninstall` (`chatsim.bat uninstall`, or `python run_chatsim.py uninstall`): remove what `chatsim setup` installed (decision D33).
 
 It asks before every removal; `--yes` answers yes, `--check` only lists what would go. In this order:
 1. the models chatsim uses (removed through Ollama, so Ollama must be running); other models are kept;
@@ -181,11 +181,12 @@ class PcUninstall:
         size = size_text(self.system.size_gb(venv))
         if inside:
             if self.check_only:
-                self.add("python packages", "plan", f"would delete .venv ({size}); uninstall.bat does it, because it "
-                                                    "runs with the system Python")
+                self.add("python packages", "plan", f"would delete .venv ({size}); chatsim.bat uninstall does it, because "
+                                                    "it runs with the system Python")
             else:
                 self.add("python packages", "todo", "this program runs from .venv, which cannot delete itself: use "
-                                                    "uninstall.bat (it runs with the system Python)")
+                                                    "chatsim.bat uninstall or python run_chatsim.py uninstall "
+                                                    "(they run with the system Python)")
             return
         if not self.decide("python packages", f"Delete the private Python environment .venv ({size}: cryptography "
                                               "and the packages it needs)?", f"delete .venv ({size})"):

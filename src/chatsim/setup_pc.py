@@ -1,6 +1,6 @@
 """`chatsim setup`: check this PC, then install and set up what chatsim needs (decision D28).
 
-Run it after cloning the code on a PC, and again at any time (`setup.bat` on Windows). Every step checks
+Run it after cloning the code on a PC, and again at any time (`chatsim.bat setup` on Windows). Every step checks
 first and changes something only after the owner answers yes (or with --yes); `--check` changes nothing.
 
 1. Python 3.10 or newer.
@@ -454,6 +454,6 @@ class PcSetup:
             for r in todo:
                 self.out(f"  - {r.step}: {r.detail}")
             return 1
-        self.out("ready. Next: open the window (double-click chatsim-gui.bat, or chatsim gui) and click Import chat…; "
+        self.out("ready. Next: open the window (double-click chatsim.bat, or chatsim gui) and click Import chat…; "
                  "in a terminal: chatsim import FILE --me \"YOUR NAME\", then chatsim chat PERSON")
         return 0

@@ -191,7 +191,7 @@ separate script that runs only when `.venv-train` exists and `CHATSIM_SMOKE_TRAI
 
 ## 11. First run on the training PC (checklist)
 
-1. `setup.bat --check`: GPU name and memory; `nvidia-smi`: driver and CUDA version. Answer Q3 in `AGENTS.md`.
+1. `chatsim.bat setup --check`: GPU name and memory; `nvidia-smi`: driver and CUDA version. Answer Q3 in `AGENTS.md`.
 2. On a company-managed PC: IT's OK first (section 12).
 3. Create `.venv-train`; install the pins (PyTorch's CUDA build); read each new wheel's license metadata; fill in the open pins in section 3 and
    the register in `AGENTS.md`.

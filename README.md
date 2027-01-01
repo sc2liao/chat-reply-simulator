@@ -13,9 +13,10 @@ How the data moves from an export to a reply, with every file's format: `docs/DA
 ## Quick start (Windows)
 
 1. Install Python 3.10 or newer (python.org) and get this code (`git clone https://github.com/sc2liao/chat-reply-simulator`).
-2. Double-click `setup.bat` (or run it in a terminal). It checks this PC (RAM, GPU, disk), picks the chat model that fits, and
-   offers to install what is missing: a private Python environment (`.venv`), Ollama and the models. It asks before every change;
-   `setup.bat --check` only reports. Run it again at any time: it only does what is still missing.
+2. Open a terminal in this folder and run `chatsim.bat setup` (in PowerShell: `.\chatsim.bat setup`). It checks this PC (RAM, GPU, disk),
+   picks the chat model that fits, and offers to install what is missing: a private Python environment (`.venv`), Ollama and the models.
+   It asks before every change; `chatsim.bat setup --check` only reports. Run it again at any time: it only does what is still missing.
+   `chatsim.bat` is the only script to start: every command goes through it (decision D44).
 3. Export the chat, from the phone or the PC. **Phone** (LINE in Traditional Chinese; usually the whole history): open the chat,
    its menu (top right), **設定**, **傳送聊天記錄**, save the file and copy it to the PC with a cable or USB drive. **PC** (LINE in English): open the
    chat, the chat menu (top right), **Save chat**; scroll up first, because only loaded messages are saved. Keep the `.txt` file **outside this
@@ -24,9 +25,9 @@ How the data moves from an export to a reply, with every file's format: `docs/DA
    **Machine-readable JSON**; import the `result.json` it writes. **WhatsApp** (phone): open the chat, menu > More > **Export chat** (iPhone:
    tap the name > Export Chat), **Without media**; keep the file on the phone (for example Save to Files), copy it with a cable, and unzip it if
    it is a zip. Details: `docs/TELEGRAM_FORMAT.md`, `docs/WHATSAPP_FORMAT.md`.
-4. Double-click `chatsim-gui.bat`. The chatsim window opens. Click **Import chat…**, choose the export file, choose which name is you, and click
-   **Import**. (Or drop the export file onto `chatsim-gui.bat`, or onto a shortcut to it: the window opens with the file in the import.) The window then builds the example index (it offers to download the example search model first if it is missing). Choose the person
-   on the left and type. For a desktop icon, make a shortcut to `chatsim-gui.bat` (in the shortcut's properties, "Run: Minimized" hides the short
+4. Double-click `chatsim.bat`. The chatsim window opens. Click **Import chat…**, choose the export file, choose which name is you, and click
+   **Import**. (Or drop the export file onto `chatsim.bat`, or onto a shortcut to it: the window opens with the file in the import.) The window then builds the example index (it offers to download the example search model first if it is missing). Choose the person
+   on the left and type. For a desktop icon, make a shortcut to `chatsim.bat` (in the shortcut's properties, "Run: Minimized" hides the short
    black flash at start).
 
 The same in a terminal in this folder:
@@ -43,7 +44,7 @@ says which name is probably you). `import` saves the other person under an id ma
 (`chatsim.bat persons` lists them). `index` makes the example search understand meaning, not only shared words; run it again after each import.
 `gui` opens the window (`ui` opens a chat page in your browser instead).
 
-On Linux use `./setup.sh` and `python3 run_chatsim.py ...` instead of `chatsim.bat ...` (the window needs `sudo apt install python3-tk` on Debian/Ubuntu).
+On Linux use `python3 run_chatsim.py ...` instead of `chatsim.bat ...` (`python3 run_chatsim.py setup` first) (the window needs `sudo apt install python3-tk` on Debian/Ubuntu).
 
 Importing a newer or overlapping export of the same chat later adds only the new messages. A person comes from one kind of export: a phone export
 cannot be added to a person saved from a PC export (or the other way round), and the same holds for Telegram and WhatsApp; `import` explains
@@ -62,7 +63,7 @@ what in the group. Statistics and files number the members (member1, member2, ..
 
 ## Simulate a person
 
-**Window:** double-click `chatsim-gui.bat` (or `chatsim.bat gui`). Choose a person on the left and type as yourself: the window answers the way that
+**Window:** double-click `chatsim.bat` (or `chatsim.bat gui`). Choose a person on the left and type as yourself: the window answers the way that
 person would, bubble by bubble, using their real past replies to similar messages as examples. "Suggest my reply" flips it: you type or paste what they
 wrote and get a reply in your own style. "Another reply" tries again, "New conversation" starts over, "Copy reply" (or a right-click on a bubble) copies
 it; you send it yourself. Enter sends, Shift+Enter starts a new bubble. The menus also import chats, build the example index, change settings, and
@@ -128,13 +129,13 @@ When the window closes, it frees the memory of the models it used.
 | `embedding_model` | `qwen3-embedding:0.6b` | the model behind the example search; keep it the same on every PC (`bge-m3` is the alternative; run `index PERSON --rebuild` after a change) |
 | `ollama_url`, `timeout_s` | this PC, 300 s | where Ollama runs and how long to wait. Another machine is refused unless you set `allow_remote_ollama true` (the chats would leave this PC) |
 
-Settings are stored in the vault (`settings.json`), never in git and never in packs. `setup.bat --model TAG` fixes the chat model in one step.
+Settings are stored in the vault (`settings.json`), never in git and never in packs. `chatsim.bat setup --model TAG` fixes the chat model in one step.
 
 ## Move a person to another PC
 
 ```
 chatsim.bat pack PERSON --out E:\person.cpack      # on the old PC: asks for a passphrase twice (at least 10 characters)
-chatsim.bat unpack E:\person.cpack                 # on the new PC, after setup.bat: asks for the passphrase
+chatsim.bat unpack E:\person.cpack                 # on the new PC, after chatsim.bat setup: asks for the passphrase
 ```
 
 The pack is encrypted (AES-256-GCM, key from your passphrase); without the passphrase it cannot be read, and a lost passphrase cannot be recovered.
@@ -158,17 +159,17 @@ The vault is never part of the git repository. Delete a person with `chatsim.bat
 
 ## Remove chatsim from a PC
 
-Double-click `uninstall.bat` (or run it in a terminal). It removes what `setup.bat` installed and asks before each step:
+Run `chatsim.bat uninstall` in a terminal. It removes what `chatsim.bat setup` installed and asks before each step:
 
 ```
-uninstall.bat --check     # only list what would be removed
-uninstall.bat             # the models chatsim uses, then the private Python environment .venv
-uninstall.bat --ollama    # also uninstall Ollama itself (other programs may use it)
-uninstall.bat --data      # also delete the saved people and this PC's settings (you type DELETE to confirm)
+chatsim.bat uninstall --check     # only list what would be removed
+chatsim.bat uninstall             # the models chatsim uses, then the private Python environment .venv
+chatsim.bat uninstall --ollama    # also uninstall Ollama itself (other programs may use it)
+chatsim.bat uninstall --data      # also delete the saved people and this PC's settings (you type DELETE to confirm)
 ```
 
 Models that chatsim does not use are kept. Your saved people stay unless you add `--data`; export packs first if you want to keep a copy.
-The code folder stays too: delete it yourself at the end. On Linux: `./uninstall.sh`.
+The code folder stays too: delete it yourself at the end. On Linux: `python3 run_chatsim.py uninstall`.
 
 ## Tests
 

@@ -48,7 +48,7 @@ def _crypto():
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
     except ImportError:
-        raise PackError("Packs need the 'cryptography' package. Run setup (setup.bat on Windows) once: it installs "
+        raise PackError("Packs need the 'cryptography' package. Run setup (chatsim.bat setup on Windows) once: it installs "
                         "it into .venv, which run_chatsim.py and chatsim.bat then use by themselves.") from None
     return AESGCM, Scrypt, InvalidTag
 

@@ -6,8 +6,8 @@ format: `docs/DATA_FLOW.md`. Rules and decisions: `AGENTS.md`.
 ## Part 1: using chatsim
 
 **How do I start on a new PC?**
-Get the code (`git clone https://github.com/sc2liao/chat-reply-simulator`), double-click `setup.bat`, then `chatsim-gui.bat`.
-`setup.bat` checks the PC and asks before it installs anything (a private Python environment `.venv`, Ollama, the models).
+Get the code (`git clone https://github.com/sc2liao/chat-reply-simulator`), run `chatsim.bat setup` in a terminal in that folder (in PowerShell: `.\chatsim.bat setup`), then double-click `chatsim.bat`.
+Setup checks the PC and asks before it installs anything (a private Python environment `.venv`, Ollama, the models).
 More: `README.md` and `docs/NEW_PC.md`.
 
 **Phone export or PC export?**
@@ -92,7 +92,7 @@ in a company cloud folder (OneDrive, SharePoint).
 
 **How do I delete a person, or remove chatsim?**
 A person: select it and click Remove… (on the web page: ⋯ > Remove; in the terminal: `chatsim remove PERSON --yes`). Two people with the
-same name show their id in brackets, so you can tell which one you remove. chatsim: `uninstall.bat` removes chatsim's models and `.venv`
+same name show their id in brackets, so you can tell which one you remove. chatsim: `chatsim.bat uninstall` removes chatsim's models and `.venv`
 and asks before each step; your saved people stay unless you add `--data`. Ollama stays unless you add `--ollama`.
 
 **An import stops. What do the messages mean?**
@@ -177,8 +177,8 @@ PySide6 is LGPL, Tkinter ships with Python (D32).
 The Windows console uses cp1252. Set `PYTHONIOENCODING=utf-8` (not with `python -I`, which ignores it; there call
 `sys.stdout.reconfigure(encoding="utf-8")`). chatsim's own commands set UTF-8 themselves.
 
-**`setup.bat` is "not recognized" in an agent's shell.**
-Some agent shells set `NoDefaultCurrentDirectoryInExePath=1`; run `.\setup.bat`. A double-click or a normal console is not affected.
+**`chatsim.bat` is "not recognized" in an agent's shell.**
+Some agent shells (and PowerShell) do not run programs from the current folder by name; run `.\chatsim.bat`. A double-click or a normal console is not affected.
 
 **A file or program vanished, or Windows blocked it.**
 Stop. Do not rebuild it, try variants or work around it. Look only (read-only), then tell the owner what happened (command, path, error, time)
