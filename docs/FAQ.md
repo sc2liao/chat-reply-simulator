@@ -66,9 +66,11 @@ a smaller chat model (Models…), fewer examples, keep "When to pick examples" o
 Ollama does not re-read them), and a longer "Keep the model in memory" (`keep_alive`). If the PC feels slow while chatsim writes, lower
 "CPU threads" (Settings).
 
-**Building the index takes very long. Can I stop it?**
-Yes. Close the window or the web page (both ask first) or press Ctrl+C in the terminal: every finished batch is already saved. Build index (or
-`chatsim index PERSON`) goes on where it stopped. The newest replies of the person are indexed first, so even a part-built index helps.
+**Building the index takes very long. Can I stop it, and turn off the PC?**
+Yes. Click **Pause** next to the progress bar (window and web page): it stops after the part it is working on, a few seconds. Closing the window
+or the page (both ask first), Ctrl+C in the terminal, or turning off the PC also keep every finished part. The next time the window or the page
+opens, chatsim sees the unfinished index ("62% built" in the list) and offers to go on (setting `resume_index`: `ask`, `auto` goes on by itself,
+`off` only by hand); Build index (or `chatsim index PERSON`) always goes on where it stopped (D45). The newest replies of the person are indexed first, so even a part-built index helps.
 Without an NVIDIA GPU expect about 5-9 past conversations per second: 20,000 of them take about an hour. The window waits with chatting
 until the build is done or stopped; `chatsim chat PERSON` in a second terminal works meanwhile, with the part that is already indexed.
 
@@ -183,6 +185,13 @@ Some agent shells (and PowerShell) do not run programs from the current folder b
 **A file or program vanished, or Windows blocked it.**
 Stop. Do not rebuild it, try variants or work around it. Look only (read-only), then tell the owner what happened (command, path, error, time)
 so they can ask IT. Never build packed EXE files or encoded scripts (rule 5).
+
+**Are training and fine-tuning different things?**
+No: in chatsim they are the same step (P5). Fine-tuning *trains* a small add-on (a LoRA adapter) on the person's past replies, so the model itself
+learns how the person writes. It needs an NVIDIA GPU and runs for hours. The **example index** is something else: no model learns anything; the
+embedding model turns each past conversation into numbers once, so chatsim can find similar conversations and put them into the prompt as examples.
+The index works today on any PC; fine-tuning is the planned step after it (`docs/TRAINING.md`). Both can be paused and go on later: the index
+since D45, training by its checkpoints (DESIGN section 7).
 
 **What is blocked, and why?**
 P5 fine-tuning waits for Q3 (a PC with an NVIDIA GPU; this PC has none). P8-2 (Chinese LINE PC export) needs a sample. P8-6 (Linux) needs a

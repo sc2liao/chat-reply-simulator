@@ -83,6 +83,7 @@ class WebUI:
         self.uploads: Dict[str, bytes] = {}         # export files sent by the page, until saved (MAX_UPLOADS)
         self.lock = threading.Lock()                # guards sessions and uploads
         self.job = threading.Lock()                 # one import, index build or removal at a time
+        self.index_stop = threading.Event()         # set by Pause: the running index build stops after its batch (D45)
         self.settings_lock = threading.Lock()
         self.page = PAGE.read_text(encoding="utf-8").replace("{{NONCE}}", self.nonce).encode("utf-8")
         self.server = _Server(("127.0.0.1", port), self._handler())
@@ -112,7 +113,8 @@ class WebUI:
             ollama = {"ok": False, "error": str(exc)}
         return {"persons": self.core.persons(), "chat_model": rt.chat_model, "embedding_model": rt.embedding_model,
                 "tier": rt.tier.get("name"), "gpu": bool(rt.hardware.get("gpus")), "ollama": ollama,
-                "max_upload": MAX_UPLOAD, "note_max": NOTE_MAX}
+                "max_upload": MAX_UPLOAD, "note_max": NOTE_MAX,
+                "resume_index": str(rt.settings.get("resume_index") or "ask")}
 
     # ------------------------------------------------------------ conversations
     def new_session(self, body: Dict[str, Any]) -> Reply:
@@ -279,13 +281,15 @@ class WebUI:
 
     # ------------------------------------------------------------ one person: index, ask, numbers, note, remove
     def build_index(self, body: Dict[str, Any], emit: Emit) -> None:
-        """Stream {"progress": [done, total]} ..., then {"done"} or {"error"}. A closed page stops the build;
-        what was embedded stays saved and the next build goes on from there (D39)."""
+        """Stream {"progress": [done, total]} ..., then {"done"} or {"error"}. Pause (/api/index/pause) or a closed
+        page stops the build; what was embedded stays saved and the next build goes on from there (D39, D45)."""
         if not self.job.acquire(blocking=False):
             return emit({"error": BUSY})
+        self.index_stop.clear()
         try:
             res = self.core.build_index(str(body.get("person", "")), rebuild=body.get("rebuild") is True,
-                                        on_progress=lambda done, total: emit({"progress": [done, total]}))
+                                        on_progress=lambda done, total: emit({"progress": [done, total]}),
+                                        stop=self.index_stop.is_set)
         except MissingModelError as exc:
             return emit({"error": f"{exc} Download it once (about {self.core.tiers.get('embedding_download_gb', '?')} GB) "
                                   f"with `ollama pull {exc.tag}` in a terminal or in the desktop window (Models…), "
@@ -294,7 +298,15 @@ class WebUI:
             return emit({"error": str(exc)})
         finally:
             self.job.release()
-        emit({"done": True, "items": res["items"], "added": res["added"]})
+        emit({"done": True, "items": res["items"], "added": res["added"], "stopped": bool(res["stopped"]),
+              "unfinished": res["unfinished"]})
+
+    def pause_index(self, body: Dict[str, Any]) -> Reply:
+        """Pause the running index build after its current batch (D45)."""
+        running = self.job.locked()
+        if running:
+            self.index_stop.set()
+        return 200, {"pausing": running}
 
     def ask(self, body: Dict[str, Any], emit: Emit) -> None:
         """Stream the answer to a question about a chat (D42): {"text"} pieces, then {"done"} with the parts."""
@@ -384,7 +396,8 @@ class WebUI:
         ui = self
         plain: Dict[str, Callable[[Dict[str, Any]], Reply]] = {
             "/api/session": ui.new_session, "/api/import/read": ui.read_upload, "/api/import/save": ui.save_upload,
-            "/api/stats": ui.stats, "/api/note": ui.note, "/api/remove": ui.remove, "/api/settings": ui.save_settings}
+            "/api/stats": ui.stats, "/api/note": ui.note, "/api/remove": ui.remove, "/api/settings": ui.save_settings,
+            "/api/index/pause": ui.pause_index}
         streams: Dict[str, Callable[[Dict[str, Any], Emit], None]] = {"/api/index": ui.build_index, "/api/ask": ui.ask}
 
         class Handler(BaseHTTPRequestHandler):

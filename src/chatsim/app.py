@@ -41,6 +41,7 @@ SETTING_LABELS = (
     ("keep_alive", "Keep the model in memory for"),
     ("preload", "Load the model when a chat opens"),
     ("time_in_prompt", "Tell the model the date and time"),
+    ("resume_index", "Go on with an unfinished index"),
     ("embedding_model", "Example search model"),
     ("tier", "Hardware tier"),
     ("ollama_url", "Ollama address"),
@@ -51,11 +52,12 @@ SETTING_LABELS = (
 SETTING_GROUPS = (
     ("Replies", ("chat_model", "examples", "examples_refresh", "temperature", "max_reply_tokens", "live_turns",
                  "time_in_prompt")),
-    ("This PC and Ollama", ("cpu_threads", "keep_alive", "preload", "embedding_model", "tier", "ollama_url",
+    ("This PC and Ollama", ("cpu_threads", "keep_alive", "preload", "resume_index", "embedding_model", "tier", "ollama_url",
                             "allow_remote_ollama", "timeout_s")),
 )
 SETTING_CHOICES = {"examples_refresh": ["", "auto", "turn", "start"], "allow_remote_ollama": ["", "false", "true"],
-                   "preload": ["", "true", "false"], "time_in_prompt": ["", "true", "false"]}
+                   "preload": ["", "true", "false"], "time_in_prompt": ["", "true", "false"],
+                   "resume_index": ["", "ask", "auto", "off"]}
 
 
 class MissingModelError(OllamaError):
@@ -93,6 +95,21 @@ class Core:
             return ""
         return "ready" if same_model(str(info.get("model", "")), self.rt.embedding_model) else "rebuild"
 
+    def index_unfinished(self, pid: str) -> Optional[Dict[str, int]]:
+        """{"done", "total", "percent"} when the person's index build was paused or stopped before its end (D45)."""
+        if self.index_state(pid) != "ready":
+            return None
+        left = EmbeddingIndex(self.vault.person_dir(pid) / INDEX_FILE).unfinished()
+        if left is None:
+            return None
+        return dict(left, percent=int(100 * left["done"] / max(left["total"], 1)))
+
+    def resume_plan(self) -> Tuple[str, List[Dict[str, Any]]]:
+        """What to do at start about unfinished indexes: (the resume_index setting, the people whose index is unfinished)."""
+        mode = str(self.rt.settings.get("resume_index") or "ask")
+        todo = [p for p in self.persons() if p.get("unfinished")]
+        return mode, todo
+
     def persons(self) -> List[Dict[str, Any]]:
         out = []
         for meta in self.vault.list_persons():
@@ -103,7 +120,7 @@ class Core:
             out.append({"id": pid, "name": name, "label": person_label(pid, name),
                         "messages": (meta.get("counts") or {}).get("total", 0),
                         "first": str(meta.get("first_ts") or "")[:10], "last": str(meta.get("last_ts") or "")[:10],
-                        "index": self.index_state(pid), "group": group,
+                        "index": self.index_state(pid), "unfinished": self.index_unfinished(pid), "group": group,
                         "members": [n for n in meta.get("participants", []) if n != me] if group else []})
         return out
 
@@ -265,8 +282,9 @@ class Core:
         return self.rt.client.has_model(self.rt.embedding_model)
 
     def build_index(self, pid: str, on_progress: Optional[Callable[[int, int], None]] = None,
-                    rebuild: bool = False) -> Dict[str, Any]:
+                    rebuild: bool = False, stop: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
         """Build or update the person's example index (both roles; in a group chat every member and you).
+        `stop()` returning true pauses it after the current batch ("stopped" in the result; D45).
         Raises MissingModelError without the model."""
         rt = self.rt
         if not rt.client.has_model(rt.embedding_model):
@@ -275,8 +293,8 @@ class Core:
         index = index_for(self.vault, person)
         res = index.build(person, rt.client, rt.embedding_model, ["members", "me"], labels(person.language()),
                           query_turns=QUERY_TURNS, rebuild=rebuild or self.index_state(pid) == "rebuild",
-                          progress=on_progress, keep_alive=rt.keep_alive, options=rt.ollama_options())
-        return dict(res, items=sum(index.info().get("items", {}).values()))
+                          progress=on_progress, keep_alive=rt.keep_alive, options=rt.ollama_options(), stop=stop)
+        return dict(res, items=sum(index.info().get("items", {}).values()), unfinished=self.index_unfinished(pid))
 
     # ------------------------------------------------------------ settings
     def settings_rows(self) -> List[Dict[str, Any]]:

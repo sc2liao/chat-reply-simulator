@@ -5,7 +5,9 @@ retrieve.render_dialog) is embedded once with the embedding model and stored as 
 float32 vector, keyed by a hash of the exchange. `build` embeds only exchanges that are not in the
 index yet and removes vanished ones; a different embedding model, vector size, label set or
 query_turns makes it start over (vectors of different models cannot be compared). Each batch is saved
-when it is done, newest replies first, so a build that is stopped goes on where it stopped (D39).
+when it is done, newest replies first, so a build that is stopped goes on where it stopped (D39). While a build
+has work left, the meta key `pending` holds how many items are still to embed; it is removed when the build is done,
+so `unfinished()` tells a paused or stopped build (D45). `stop` pauses a build after the current batch.
 Search is brute-force cosine similarity in pure Python (no numpy, decision D9).
 The index holds no message text, only ids, roles, reply times and vectors; it is still private
 (it is derived from the chat) and stays in the vault like everything else.
@@ -91,6 +93,17 @@ class EmbeddingIndex:
         return {"model": meta.get("model"), "dim": int(meta.get("dim") or 0),
                 "query_turns": int(meta.get("query_turns") or 0), "items": counts}
 
+    def unfinished(self) -> Optional[Dict[str, int]]:
+        """{"done", "total"} (items) when a build stopped before its end (paused, window closed, PC turned off), else None."""
+        if not self.exists():
+            return None
+        with closing(self._connect()) as con:
+            row = con.execute("SELECT value FROM meta WHERE key = 'pending'").fetchone()
+            if not row or not int(row[0] or 0):
+                return None
+            done = con.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+        return {"done": int(done), "total": int(done) + int(row[0])}
+
     def build(
         self,
         person: Person,
@@ -105,10 +118,13 @@ class EmbeddingIndex:
         progress: Optional[Callable[[int, int], None]] = None,
         keep_alive: Union[str, int] = "5m",
         options: Optional[Dict[str, Any]] = None,
+        stop: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, int]:
         """Bring the index up to date for `roles`: "me", "them" (in a group: the chosen member) or "members"
         (in a group: every member; in a chat of two the same as "them"). Only the roles given are touched.
-        `labels`: prompts.labels of the chat's language. Returns {"added", "kept", "removed", "rebuilt"}."""
+        `labels`: prompts.labels of the chat's language. `stop()` returning true pauses the build after the current
+        batch (the work is kept; the next build goes on). Returns {"added", "kept", "removed", "rebuilt", "stopped",
+        "left"}: "added" counts the items saved by this call, "left" the items still to embed."""
         settings = {"format": FORMAT, "model": model, "query_turns": str(query_turns),
                     "labels": json.dumps(labels, ensure_ascii=False, sort_keys=True)}
         if person.is_group:
@@ -157,7 +173,14 @@ class EmbeddingIndex:
             for i, key, ts, text in todo:
                 rows_of.setdefault(text, []).append((i, key, ts))
             texts = list(rows_of)
+            left = len(todo)
+            self._set_pending(con, left)
+            con.commit()
+            stopped = 0
             for start in range(0, len(texts), batch_size):
+                if stop is not None and stop():
+                    stopped = 1
+                    break
                 batch = texts[start:start + batch_size]
                 rows: List[Tuple[str, str, str, bytes]] = []
                 for text, vec in zip(batch, client.embed(model, batch, keep_alive=keep_alive, options=options)):
@@ -169,10 +192,20 @@ class EmbeddingIndex:
                     blob = normalize(vec).tobytes()
                     rows.extend((i, key, ts, blob) for i, key, ts in rows_of[text])
                 con.executemany("INSERT OR REPLACE INTO items (id, role, reply_ts, vector) VALUES (?, ?, ?, ?)", rows)
+                left -= len(rows)
+                self._set_pending(con, left)
                 con.commit()
                 if progress:
                     progress(min(start + batch_size, len(texts)), len(texts))
-        return {"added": len(todo), "kept": kept, "removed": removed, "rebuilt": rebuilt}
+        return {"added": len(todo) - left, "kept": kept, "removed": removed, "rebuilt": rebuilt,
+                "stopped": stopped, "left": left}
+
+    @staticmethod
+    def _set_pending(con: sqlite3.Connection, left: int) -> None:
+        if left > 0:
+            con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('pending', ?)", (str(left),))
+        else:
+            con.execute("DELETE FROM meta WHERE key = 'pending'")
 
     def vectors(self, ids: Sequence[str], role: Optional[str] = None) -> Dict[str, array.array]:
         """Stored vectors for the given ids (missing ids are left out); `role` reads only that speaker's rows."""

@@ -40,6 +40,7 @@
   .job { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; }
   .job progress { width: 100%; }
   .job.bad { color: var(--warn); }
+  .job .row { display: flex; gap: 8px; margin-top: 6px; }
   .hint { padding: 12px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
   .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -120,7 +121,9 @@
       <button class="btn" id="open-import" title="Save a chat export from LINE, Telegram or WhatsApp as a person">Import a chat…</button>
       <button class="btn" id="open-settings" title="This PC's settings">Settings…</button>
     </div>
-    <div class="job" id="job" hidden><div id="job-text"></div><progress id="job-progress"></progress></div>
+    <div class="job" id="job" hidden><div id="job-text"></div><progress id="job-progress"></progress>
+      <div class="row"><button class="btn" id="job-pause" hidden title="Stop after this part; what is done is kept">Pause</button>
+      <button class="btn primary" id="job-resume" hidden>Go on</button></div></div>
     <div class="hint">Nothing here is sent to anyone, and conversations are not saved. ⋯ next to a person: ask about the chat, statistics, note, example index, remove.</div>
   </aside>
   <main class="main">
@@ -355,6 +358,7 @@
   }
 
   function indexText(p) {
+    if (p.unfinished) return " · index " + p.unfinished.percent + "% built";
     if (p.index === "ready") return " · index";
     if (p.index === "rebuild") return " · index: rebuild";
     return "";
@@ -624,12 +628,17 @@
   }
 
   // ------------------------------------------------------------ the example index (runs in the sidebar)
+  // Returns "done", "paused" or "failed", so that several unfinished indexes can go on one after another (D45).
   async function buildIndex(pid, rebuild) {
-    if (job) return;
+    if (job) return "failed";
     const p = personOf(pid), who = p ? p.label : pid;
+    let result = "failed";
     job = {pid};
     $("job").hidden = false;
     $("job").classList.remove("bad");
+    $("job-resume").hidden = true;
+    $("job-pause").hidden = false;
+    $("job-pause").disabled = false;
     $("job-progress").hidden = false;
     $("job-progress").removeAttribute("value");
     $("job-text").textContent = "Building the example index for " + who + "…";
@@ -641,7 +650,12 @@
           $("job-text").textContent = "Building the example index for " + who + ": " + num(d) + "/" + num(t);
         } else if (item.error) {
           throw new Error(item.error);
+        } else if (item.done && item.stopped && item.unfinished) {
+          result = "paused";
+          $("job-text").textContent = "Example index for " + who + " paused at " + item.unfinished.percent +
+            "%. What is done is kept; Build index (or Go on) continues.";
         } else if (item.done) {
+          result = "done";
           $("job-text").textContent = "Example index ready for " + who + ": " + num(item.items) + " past conversations.";
         }
       });
@@ -653,7 +667,37 @@
     } finally {
       job = null;
       $("job-progress").hidden = true;
+      $("job-pause").hidden = true;
     }
+    return result;
+  }
+
+  async function pauseIndex() {
+    $("job-pause").disabled = true;
+    $("job-text").textContent = "Pausing after this part…";
+    try { await api("/api/index/pause", {}); } catch (e) { $("job-text").textContent = e.message; }
+  }
+
+  async function goOn(pids) {
+    for (const pid of pids) {
+      if (await buildIndex(pid, false) !== "done") break;
+    }
+  }
+
+  // At start: an index whose build was paused or stopped goes on, as the setting resume_index says (D45).
+  function offerResume() {
+    const todo = st.persons.filter((p) => p.unfinished);
+    if (!todo.length || st.resume_index === "off" || job) return;
+    const pids = todo.map((p) => p.id);
+    if (st.resume_index === "auto") { goOn(pids); return; }
+    $("job").hidden = false;
+    $("job").classList.remove("bad");
+    $("job-progress").hidden = true;
+    $("job-text").textContent = "The example index was not finished for " +
+      todo.map((p) => p.label + " (" + p.unfinished.percent + "%)").join(", ") + ". What is done is kept.";
+    const go = $("job-resume");
+    go.hidden = false;
+    go.onclick = () => { go.hidden = true; goOn(pids); };
   }
 
   window.addEventListener("beforeunload", (e) => {       // closing the page stops a build (its work is kept)
@@ -681,7 +725,8 @@
     if (which === "stats") loadStats();
     if (which === "note") loadNote();
     if (which === "index" && p) {
-      const text = p.index === "ready" ? "The index is ready; “Build index” adds what is new." :
+      const text = p.unfinished ? "The index is " + p.unfinished.percent + "% built (paused or stopped); “Build index” goes on from there." :
+        p.index === "ready" ? "The index is ready; “Build index” adds what is new." :
         p.index === "rebuild" ? "The index was built with another example search model; build it again for " + st.embedding_model + "." :
         "No index yet: example replies are found by shared words.";
       say("index-state", text + " Example search model: " + st.embedding_model + ".");
@@ -866,12 +911,13 @@
   $("index-go").addEventListener("click", () => { $("dlg-person").close(); buildIndex(shown, false); });
   $("index-rebuild").addEventListener("click", () => { $("dlg-person").close(); buildIndex(shown, true); });
   $("rm-go").addEventListener("click", removePerson);
+  $("job-pause").addEventListener("click", pauseIndex);
   $("set-save").addEventListener("click", saveSettings);
   if (!token) {
     $("status").textContent = "Open the address that `chatsim ui` printed (it contains a key).";
     $("status").classList.add("bad");
   } else {
-    loadState();
+    loadState().then(offerResume);
   }
 })();
 </script>

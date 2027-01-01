@@ -19,11 +19,18 @@ from chatsim import hw
 from chatsim.app import Core
 from chatsim.cli import main
 from chatsim.importing import prepare_import, save_import
+from chatsim.index import EmbeddingIndex
 from chatsim.runtime import uses_index
 from chatsim.settings import load_overrides, set_value
 from chatsim.store import Vault, slugify
 from samples import GROUP_MEMBERS, ME, OTHER, SAMPLE_WHATSAPP_AMBIGUOUS, synthetic_line_pc, synthetic_line_pc_group
 from stub_ollama import StubOllama
+
+_build = EmbeddingIndex.build
+
+
+def small_batches(self, *args, **kw):     # several batches even for the small invented chat (pause tests, D45)
+    return _build(self, *args, **dict(kw, batch_size=4))
 
 try:
     import tkinter as tk
@@ -188,6 +195,33 @@ class GuiTests(unittest.TestCase):
         dialog.destroy()
         stats.destroy()
         self.assertEqual(self.errors, [])
+
+    def test_an_unfinished_index_goes_on_when_the_window_opens(self):
+        save_import(self.vault, prepare_import(self.vault, self.export, ME))
+        pid = slugify(OTHER)
+        core = Core(self.vault, hardware=HARDWARE, tiers=hw.load_tiers())
+        with mock.patch.object(EmbeddingIndex, "build", small_batches):
+            calls = []
+            core.build_index(pid, stop=lambda: bool(calls.append(1)) or len(calls) > 1)   # paused, e.g. PC turned off
+            self.assertIsNotNone(core.index_unfinished(pid))
+            self.app = app = gui.App(self.root, self.vault, core=core)
+            self.assertIn("% built", app.people.set(pid, "search"))
+            self.pump(lambda: core.index_unfinished(pid) is None and not app.busy)    # askyesno answers yes
+        self.assertEqual(app.people.set(pid, "search"), "by meaning")
+        self.assertIn("Example index ready", app.activity.cget("text"))
+
+    def test_pause_stops_the_index_build(self):
+        app = self.make_app()
+        self.ready(app)
+        pid = slugify(OTHER)
+        with mock.patch.object(EmbeddingIndex, "build", small_batches):
+            app.build_index(pid)
+            self.assertTrue(app.b_pause.winfo_ismapped() or app.busy == "index")
+            app.pause_index()
+            self.pump(lambda: not app.busy)
+        self.assertIn("paused at", app.activity.cget("text"))
+        self.assertIsNotNone(app.core.index_unfinished(pid))
+        self.assertFalse(app.b_pause.winfo_ismapped())
 
     def test_a_dropped_export_opens_the_import_dialog(self):
         self.app = app = gui.App(self.root, self.vault, core=Core(self.vault, hardware=HARDWARE, tiers=hw.load_tiers()),

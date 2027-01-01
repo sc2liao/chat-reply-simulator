@@ -176,6 +176,11 @@ the first reply took 23.3 s without the warm-up (12.9 s loading, 9.7 s reading t
 A different embedding model, vector size, speaker labels or query length starts it over, because vectors of different models cannot be compared (D3).
 Each batch of 32 texts is saved as soon as it is embedded (decision D39). The newest replies of the simulated side come first and the owner's
 replies (`me`) last, so a build that stops (window closed, Ctrl+C, Ollama gone) keeps its work, and the next `index` goes on from there.
+While a build has work left, the index's `meta` table holds `pending` (items still to embed), written with each batch and removed at the end;
+`EmbeddingIndex.unfinished()` reads it, so chatsim knows after a restart, even after the PC was turned off, that a build did not finish (decision D45).
+`build(stop=...)` pauses after the current batch (the window's and the page's Pause button). The setting `resume_index` says what happens when the
+window or the page opens with an unfinished index: `ask` (default; the window asks, the page shows "Go on"), `auto` (goes on by itself, one person
+after another), `off` (only Build index).
 Embedding is the slow part: about 5 to 9 texts per second on this PC's 4-core CPU (about 16 tokens per text). The batch size (16 to 128) and Ollama's
 thread count made no real difference, and each change of `num_thread` reloads the model. So a chat with 20,000 exchanges takes 40 to 70 minutes here.
 Search is brute-force cosine in pure Python (`math.sumprod`). The vectors of the role are read once when a conversation opens (only that role's rows,
@@ -392,14 +397,14 @@ rebuild; the progress shows in the left column) and Remove. Model downloads and 
   most two such files in memory, under a random id, until they are saved, and never writes them to disk: like `chatsim import`, only the redacted
   messages are saved (D6). `importing.read_export`, `sniff_file` and `prepare_import` take a path or bytes.
 * **One job at a time**: only one import, index build or removal runs at a time; a second one is refused as busy until the first has finished. The index
-  build streams its progress; closing the page stops it and keeps what was embedded (D39), so the next build goes on from there. The page asks before
-  it closes during a build.
+  build streams its progress; Pause (`/api/index/pause`) or closing the page stops it and keeps what was embedded (D39, D45), so the next build goes
+  on from there. The page asks before it closes during a build, and offers "Go on" at start for an unfinished index (setting `resume_index`).
 * **After a change** (settings, an import into the open person, a new index) the page asks the server to rebuild the open conversation (`/api/reload`):
   new settings, messages and index, with what was said kept (`Core.rebuild_conversation`); the model loads again in the background (D38).
 * **API** (JSON): `GET /api/state`, `GET /api/settings`; `POST /api/session` (person, mode, member), `/api/mode`, `/api/clear`, `/api/reload`;
   `/api/import/upload` (the file's bytes), `/api/import/read` (the file again, with both full names or the date order), `/api/import/save`;
   `/api/stats`, `/api/note` (without `text` it reads the note), `/api/remove` (the person, and the same id again as `confirm`),
-  `/api/settings` (`{"changes": {key: text}}`, '' = automatic). `/api/send`, `/api/regen`, `/api/ask` and `/api/index` stream one JSON object per line:
+  `/api/settings` (`{"changes": {key: text}}`, '' = automatic), `/api/index/pause`. `/api/send`, `/api/regen`, `/api/ask` and `/api/index` stream one JSON object per line:
   pieces (`{"bubble"}`, `{"text"}` or `{"progress": [done, total]}`), then `{"done": ...}` or `{"error": ...}`. An unexpected error is shown on the page
   ("Something went wrong (type): ..."), not printed in the terminal.
 * **Safety**: the address that is opened carries a random token after `#`; the page keeps it in the tab's session storage and removes it from the
@@ -434,6 +439,7 @@ started by a double-click has no console. `chatsim gui` works on Linux too (Tkin
   A conversation number guards against late answers from a conversation that was closed meanwhile.
 * **Warm-up** (D38): after a conversation opens or the model changes, the activity line shows "Loading MODEL in the background…", then
   "MODEL is ready" with the example search. Closing the window while the index is being built asks first; the finished part is kept (D39).
+  Pause next to the progress bar stops the build after its batch; at start the window offers to go on with an unfinished index (D45).
 * **Testing**: `app.Core` holds all logic without Tk and is tested with the stub Ollama; `tests/test_gui.py` drives the real window, hidden, and is skipped
   where Tk cannot open one.
 

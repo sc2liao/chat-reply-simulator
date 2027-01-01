@@ -278,6 +278,9 @@ class App:
         self.notes: List[str] = []
         self.conv_id = 0
         self.busy = ""                    # what runs now: "" (nothing), "reply", "index", "download", ...
+        self.index_stop = threading.Event()    # Pause: the index build stops after its current batch (D45)
+        self.index_queue: List[str] = []       # people whose unfinished index goes on next (resume at start)
+        self._resume_job = ""
         self.last_group: Optional[int] = None
         self.group_seq = 0
         self.speeds: Dict[str, float] = {}     # measured tokens per second per chat model
@@ -343,10 +346,12 @@ class App:
     def stop(self) -> None:
         """Stop the queue pump before the window is destroyed (no timer may fire into a destroyed window)."""
         self.alive = False
-        try:
-            self.root.after_cancel(self._pump_job)
-        except (tk.TclError, ValueError):
-            pass
+        for job in (self._pump_job, self._resume_job):
+            if job:
+                try:
+                    self.root.after_cancel(job)
+                except (tk.TclError, ValueError):
+                    pass
 
     def show_error(self, exc: BaseException, parent: Optional[tk.Misc] = None) -> None:
         text = str(exc) if isinstance(exc, SAFE_ERRORS) else f"Something went wrong ({type(exc).__name__}): {exc}"
@@ -376,6 +381,8 @@ class App:
         self.busy = kind
         self.set_activity(text or ("" if kind else "Ready"))
         self.update_controls()
+        if not kind and self.index_queue:
+            self.root.after_idle(self._next_index)
 
     def show_progress(self, done: int, total: int, text: str = "") -> None:
         if not self.progress.winfo_ismapped():
@@ -386,6 +393,7 @@ class App:
 
     def hide_progress(self) -> None:
         self.progress.pack_forget()
+        self.b_pause.pack_forget()
 
     def copy_text(self, text: str) -> None:
         if not text:
@@ -468,6 +476,7 @@ class App:
         self.status.pack(side="left")
         self.b_start = ttk.Button(bar, text="Start Ollama", command=self.start_ollama)
         self.progress = ttk.Progressbar(bar, mode="determinate", length=px(160))
+        self.b_pause = ttk.Button(bar, text="Pause", command=self.pause_index)     # shown while an index is built (D45)
 
         main = ttk.PanedWindow(r, orient="horizontal")
         main.pack(fill="both", expand=True)
@@ -615,6 +624,37 @@ class App:
         if self.import_file is not None:
             path, self.import_file = self.import_file, None
             self.dropped_import = self.open_import(path)
+        else:
+            self._resume_job = self.root.after(300, self.offer_resume)
+
+    def offer_resume(self) -> None:
+        """An index build that was paused or stopped (window closed, PC turned off) goes on, as the setting
+        resume_index says: ask first (default), go on by itself, or not at all (D45)."""
+        if self.core is None or not self.alive:
+            return
+        mode, todo = self.core.resume_plan()
+        if not todo or mode == "off":
+            return
+        if mode == "ask":
+            names = "\n".join(f"  {p['label']}: {p['unfinished']['percent']}% built" for p in todo)
+            if not messagebox.askyesno(
+                    "Example index", f"The example index was not finished for:\n{names}\n\nGo on now? What is done "
+                    "is kept, and Pause stops it again. (Settings: Go on with an unfinished index.)", parent=self.root):
+                self.set_activity("Example index not finished: Build index goes on")
+                return
+        self.index_queue = [p["id"] for p in todo]
+        self._next_index()
+
+    def _next_index(self) -> None:
+        if self.index_queue and not self.busy and self.core is not None and self.alive:
+            self.build_index(self.index_queue.pop(0))
+
+    def pause_index(self) -> None:
+        if self.busy == "index":
+            self.index_stop.set()
+            self.index_queue = []
+            self.b_pause.state(["disabled"])
+            self.set_activity("Pausing after this part…")
 
     def _core_failed(self, exc: BaseException) -> None:
         self.set_status(f"chatsim could not start: {exc}", error=True)
@@ -681,7 +721,8 @@ class App:
         self.people.delete(*self.people.get_children())
         for p in self.persons:
             self.people.insert("", "end", iid=p["id"], text=p["label"] + (" (group)" if p.get("group") else ""),
-                               values=(f"{p['messages']:,}", SEARCH_TEXT.get(p["index"], "")))
+                               values=(f"{p['messages']:,}", f"{p['unfinished']['percent']}% built" if p.get("unfinished")
+                                       else SEARCH_TEXT.get(p["index"], "")))
         if keep and self.people.exists(keep):
             self.people.selection_set(keep)
             self.people.see(keep)
@@ -701,6 +742,9 @@ class App:
             return
         tip = {"": "Tip: Build index, so the examples are found by meaning.",
                "rebuild": "The index was built with another example search model: Build index again."}.get(p["index"], "")
+        if p.get("unfinished"):
+            tip = (f"The example index is {p['unfinished']['percent']}% built (paused or stopped): "
+                   "Build index goes on from there.")
         self.person_info.configure(text=f"{p['first']} – {p['last']}" + (f"\n{tip}" if tip else ""))
 
     def _person_selected(self, event: Any = None) -> None:
@@ -1051,28 +1095,36 @@ class App:
         if self.core is None or pid is None or self.busy:
             return
         core = self.core
+        self.index_stop.clear()
         self.set_busy("index", "Building the example index…")
         self.show_progress(0, 1)
+        self.b_pause.state(["!disabled"])
+        self.b_pause.pack(side="right", padx=(self.px(6), 0))
 
         def progress(done: int, total: int) -> None:                          # background thread
             self.post(lambda: self.show_progress(done, total, f"Building the example index: {done}/{total}"))
 
         def done(res: Dict[str, Any]) -> None:
             self.hide_progress()
-            self.set_busy("", f"Example index ready: {res['items']:,} past conversations")
+            if res.get("stopped") and res.get("unfinished"):
+                self.index_queue = []
+                self.set_busy("", f"Example index paused at {res['unfinished']['percent']}%: Build index goes on")
+            else:
+                self.set_busy("", f"Example index ready: {res['items']:,} past conversations")
             self.refresh_persons(select=pid)
             if self.person is not None and self.person.pid == pid:
                 self._reload_conversation()
 
         def fail(exc: BaseException) -> None:
             self.hide_progress()
+            self.index_queue = []
             self.set_busy("", "")
             if isinstance(exc, MissingModelError):
                 size = core.tiers.get("embedding_download_gb")
                 self.download_model(exc.tag, size, then=lambda: self.build_index(pid))
             else:
                 self.show_error(exc)
-        self.run_bg(lambda: core.build_index(pid, progress), done=done, fail=fail)
+        self.run_bg(lambda: core.build_index(pid, progress, stop=self.index_stop.is_set), done=done, fail=fail)
 
     def open_note(self) -> Optional["NoteDialog"]:
         pid = self.selected_pid()
@@ -1209,9 +1261,10 @@ class App:
                 "Quit", "A download is running. Quit anyway? (Ollama may finish or stop it.)", parent=self.root):
             return
         if self.busy == "index" and not messagebox.askyesno(
-                "Quit", "The example index is being built. Quit anyway?\n\nWhat is done so far is kept: "
-                "Build index goes on from there next time.", parent=self.root):
+                "Quit", "The example index is being built. Quit anyway?\n\nWhat is done so far is kept, and the "
+                "build goes on from there next time (chatsim asks when it opens).", parent=self.root):
             return
+        self.index_stop.set()
         core = self.core
         # Free closed dialogs here, in the main thread. A dialog and its widgets refer to each other, so Python frees
         # them with its cycle collector, which can run in any thread; in the thread started below, each Tk variable

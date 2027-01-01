@@ -33,6 +33,8 @@ SPEC: Dict[str, Tuple[Any, type, str]] = {
     "keep_alive": ("10m", str, "how long a model stays in memory after use, e.g. 10m or 1h; 0 = free the memory at once"),
     "preload": (True, bool, "load the chat model in the background when a conversation opens, so the first reply "
                             "comes sooner (the memory is used from then on)"),
+    "resume_index": ("ask", str, "an example index whose build was paused or stopped (window closed, PC turned off): "
+                                 "ask = offer to go on when the window or page opens, auto = go on by itself, off = only by hand"),
     "time_in_prompt": (True, bool, "tell the model the date and time, so replies fit the time of day "
                                    "(also in the fine-tuning datasets)"),
 }
@@ -129,6 +131,8 @@ def _check_value(key: str, value: Any) -> Any:
         value = value.rstrip("/")
     if key == "examples_refresh" and value not in ("auto", "turn", "start"):
         raise SettingsError("examples_refresh must be auto, turn or start.")
+    if key == "resume_index" and value not in ("ask", "auto", "off"):
+        raise SettingsError("resume_index must be ask, auto or off.")
     if key == "cpu_threads" and not 0 <= value <= 256:
         raise SettingsError("cpu_threads must be between 0 (Ollama decides) and 256.")
     if key == "keep_alive" and not _KEEP_ALIVE_RE.match(value):

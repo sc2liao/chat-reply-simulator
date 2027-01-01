@@ -22,6 +22,8 @@ from .dataset import (DEFAULT_CONTEXT_TURNS, DEFAULT_TEST_FRACTION, MemberError,
 from .importers import IMPORTERS, ImporterError
 from .importers.whatsapp_txt import DATE_ORDERS
 from .importing import events_text, fmt_counts, prepare_import, save_import, sniff_file
+from .index import EmbeddingIndex
+from .index import FILE_NAME as INDEX_FILE
 from .llm import OllamaError
 from .metrics import style_distance, style_metrics
 from .prompts import ROLES, labels
@@ -153,7 +155,10 @@ def cmd_persons(args: argparse.Namespace) -> int:
         first = str(p.get("first_ts") or "-")[:10]
         last = str(p.get("last_ts") or "-")[:10]
         group = f", group of {len(p.get('participants', [])) - 1} + you" if p.get("kind") == "group" else ""
-        print(f"  {p['id']}  messages {c.get('total', 0)}  {first} .. {last}  [{p.get('source_format', '?')}{group}]")
+        left = EmbeddingIndex(vault.person_dir(p["id"]) / INDEX_FILE).unfinished()
+        note = (f"  (example index {int(100 * left['done'] / max(left['total'], 1))}% built: "
+                f"index {p['id']} goes on)") if left else ""
+        print(f"  {p['id']}  messages {c.get('total', 0)}  {first} .. {last}  [{p.get('source_format', '?')}{group}]{note}")
     return 0
 
 

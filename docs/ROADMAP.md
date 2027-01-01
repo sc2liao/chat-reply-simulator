@@ -166,6 +166,7 @@ downloads and removals only after a question; closing frees only chatsim's model
 | P8-4 | Group chats: more than two participants; "simulate member X" with the others as context. **DONE (2027-01-01)**, D37, DESIGN section 18. Whole-group simulation (who writes next) is not built. |
 | P8-5 | "Ask the chat": questions answered from a person's history using the retrieval index; chat insights. **DONE (2027-01-01)**, D42, DESIGN section 20. |
 | P8-6 | Linux check: paths, `nvidia-smi`, run the tests on Linux. Needs a Linux PC, or WSL on Windows (new software: the owner's OK first). |
+| P8-7 | Future plan (the owner's idea, 2027-01-01): more front ends, a richer one next to the Tkinter window and the web page. Not for speed (the model takes seconds, the window milliseconds) but for looks and comfort: for example a Qt window (PySide6, LGPL-3.0: the owner's OK first, rule 4; about 200 MB more to install on each PC) or a richer web page. Every front end calls `app.Core` only (D43), so a new one is mostly layout. Not started. |
 
 Details (written 2027-01-01, before any code; adjust them while building):
 

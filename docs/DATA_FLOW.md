@@ -182,7 +182,7 @@ Purpose: find past exchanges whose context is similar to the live conversation, 
 * `index.sqlite` holds **no text and no names**:
 
 ```
-meta(key, value)         format, model, dim, query_turns, labels (+ speakers in a group)
+meta(key, value)         format, model, dim, query_turns, labels (+ speakers in a group; + pending while a build is unfinished, D45)
 items(id, role, reply_ts, vector)
   id       = first 32 hex characters of sha256(role, context text, reply text, reply time)
   role     = me / them, or me / m<N> for member N of a group
@@ -190,7 +190,8 @@ items(id, role, reply_ts, vector)
 ```
 
 * Each batch of 32 texts is saved as soon as it is embedded, the newest replies of the simulated side first, the owner's (`me`) last (D39):
-  a build that stops keeps its work, and the next one goes on from there.
+  a build that stops keeps its work, and the next one goes on from there. `pending` counts the items still to embed; the window and the page
+  show "62% built" from it and offer to go on when they open (setting `resume_index`, D45).
 * `index` only embeds exchanges that are new and deletes vanished ones (seconds after an import). Another embedding model, vector size,
   label set or query length starts over (`--rebuild` does it by hand). Without an index, word overlap (TF-IDF over character pairs) finds
   the examples instead (`retrieve.LexicalSearch`), so a person can be simulated right after the import.
